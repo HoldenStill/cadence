@@ -48,6 +48,55 @@ services:
       retries: 5
       start_period: 10s
 
+  cadence-app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cadence-app
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      radicale:
+        condition: service_healthy
+      vikunja:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${CADENCE_PORT:-8000}:8000"
+    environment:
+      - TZ=${CADENCE_TIMEZONE:-America/Chicago}
+      - CADENCE_TIMEZONE=${CADENCE_TIMEZONE:-America/Chicago}
+      - CADENCE_CLOCK_FORMAT=${CADENCE_CLOCK_FORMAT:-12h}
+      - CADENCE_WEEK_START=${CADENCE_WEEK_START:-0}
+      - CADENCE_UI_PASSWORD=${CADENCE_UI_PASSWORD:?CADENCE_UI_PASSWORD is required}
+      - CADENCE_SESSION_SECRET=${CADENCE_SESSION_SECRET:?CADENCE_SESSION_SECRET is required}
+      - CADENCE_COOKIE_SECURE=${CADENCE_COOKIE_SECURE:-true}
+      - CADENCE_AUTH_BYPASS=${CADENCE_AUTH_BYPASS:-false}
+      - CADENCE_MCP_TOKEN=${CADENCE_MCP_TOKEN:?CADENCE_MCP_TOKEN is required}
+      - RADICALE_URL=http://radicale:5232
+      - RADICALE_USER=${RADICALE_USER:-primary}
+      - RADICALE_PASSWORD=${RADICALE_PASSWORD:?RADICALE_PASSWORD is required}
+      - RADICALE_SHARED_CALENDAR=${RADICALE_SHARED_CALENDAR:-shared}
+      - VIKUNJA_URL=http://vikunja:3456/api/v1
+      - VIKUNJA_API_TOKEN=${VIKUNJA_API_TOKEN:?VIKUNJA_API_TOKEN is required}
+      - CADENCE_DB_PATH=/data/cadence.db
+      - CADENCE_CACHE_TTL_SECONDS=${CADENCE_CACHE_TTL_SECONDS:-300}
+    volumes:
+      - ./data/cadence:/data
+    networks:
+      - cadence_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
 networks:
   cadence_net:
     name: cadence_net

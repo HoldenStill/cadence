@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+data
+*.db
+*.db-shm
+*.db-wal
+config/radicale/users
+config/radicale/rights
+backend/.venv
+backend/__pycache__
+backend/.pytest_cache
+backend/.ruff_cache
+frontend/node_modules
+frontend/dist
+.agents
+.claude

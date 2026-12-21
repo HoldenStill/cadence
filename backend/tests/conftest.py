@@ -47,8 +47,7 @@ async def live_app(temp_db_path: str):
     from cadence.main import create_app
 
     app = create_app()
-    async with app.router.lifespan_context(app):
-        yield app
+    yield app
     get_settings.cache_clear()
 
 
