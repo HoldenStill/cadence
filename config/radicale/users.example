@@ -1,0 +1,6 @@
+# Example Radicale htpasswd file using bcrypt encryption.
+# Generate real hashes with scripts/bootstrap_env.py or:
+#   python -c "import bcrypt; print(bcrypt.hashpw(b'YOUR_PASSWORD', bcrypt.gensalt()).decode())"
+#
+# primary:$2b$12$EXAMPLE_BCRYPT_HASH_REPLACE_ME
+# partner:$2b$12$EXAMPLE_BCRYPT_HASH_REPLACE_ME

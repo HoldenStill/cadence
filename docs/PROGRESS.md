@@ -2,8 +2,8 @@
 
 | Milestone | Status | Commit | Notes / Verification |
 | :--- | :--- | :--- | :--- |
-| **M0 — Repo Setup & Verified Research** | VERIFIED | (initial commit) | Git initialized on `main`, `.gitignore`, `.env.example`, all 5 `docs/*.md` populated with live-verified image digests, ports, PyPI & npm versions. |
-| **M1 — Infrastructure & Upstream Backends** | TODO | — | Radicale + Vikunja compose, rights template, bootstrap, `smoke_infra.py`. |
+| **M0 — Repo Setup & Verified Research** | VERIFIED | `af42264` | Git initialized on `main`, `.gitignore`, `.env.example`, all 5 `docs/*.md` populated with live-verified image digests, ports, PyPI & npm versions. |
+| **M1 — Infrastructure & Upstream Backends** | VERIFIED | (pending commit) | Radicale 3.9.3.1 + Vikunja 2.9.1 healthy; native Vikunja healthcheck; Radicale 3.9.x `R/W/r/w` rights verified; `scripts/smoke_infra.py` passed 100% (401, RW, partner 403, Vikunja info/SQLite/task CRUD). |
 | **M2 — FastAPI BFF, Adapters & SQLite Overlay** | TODO | — | WAL overlay, CTag cache, RRULE/DST/`all`/`single`/`following`, orphan cleanup, live `pytest`. |
 | **M3 — Streamable HTTP MCP Server (`/mcp`)** | TODO | — | FastMCP stateless 12 tools, Bearer auth, live MCP E2E tests. |
 | **M4 — Unified React/Vite Frontend & E2E Tests** | TODO | — | FullCalendar MIT dark/light UI, drag-drop, shortcuts, `/browser` E2E verification. |

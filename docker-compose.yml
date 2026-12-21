@@ -1,0 +1,54 @@
+services:
+  radicale:
+    image: tomsquest/docker-radicale:3.9.3.1
+    container_name: cadence-radicale
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${RADICALE_PORT:-5232}:5232"
+    environment:
+      - TZ=${CADENCE_TIMEZONE:-America/Chicago}
+      - TAKE_FILE_OWNERSHIP=true
+    volumes:
+      - ./config/radicale:/config:ro
+      - ./data/radicale:/data
+    networks:
+      - cadence_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://127.0.0.1:5232 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  vikunja:
+    image: vikunja/vikunja:2.9.1
+    container_name: cadence-vikunja
+    restart: unless-stopped
+    mem_limit: 192m
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${VIKUNJA_PORT:-3456}:3456"
+    environment:
+      - TZ=${CADENCE_TIMEZONE:-America/Chicago}
+      - VIKUNJA_DATABASE_TYPE=sqlite
+      - VIKUNJA_DATABASE_PATH=/db/vikunja.db
+      - VIKUNJA_SERVICE_SECRET=${VIKUNJA_SERVICE_JWTSECRET:?VIKUNJA_SERVICE_JWTSECRET is required}
+      - VIKUNJA_SERVICE_PUBLICURL=${VIKUNJA_SERVICE_PUBLICURL:-http://127.0.0.1:3456}
+      - VIKUNJA_SERVICE_ENABLEREGISTRATION=${VIKUNJA_SERVICE_ENABLEREGISTRATION:-false}
+      - VIKUNJA_SERVICE_ENABLECALDAV=${VIKUNJA_SERVICE_ENABLECALDAV:-true}
+    volumes:
+      - ./data/vikunja:/db
+      - ./data/vikunja-files:/app/vikunja/files
+    networks:
+      - cadence_net
+    healthcheck:
+      test: ["CMD", "/app/vikunja/vikunja", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  cadence_net:
+    name: cadence_net
+    driver: bridge

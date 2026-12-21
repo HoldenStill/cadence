@@ -1,0 +1,41 @@
+# Radicale rights template (copy to `rights` — scripts/bootstrap_env.py renders this automatically)
+# Radicale 3.x permission letters:
+#   R = read principal/root, W = write principal/root
+#   r = read calendar collection/items, w = create/write/delete calendar collection/items
+
+[owner-root]
+user = ^{PRIMARY_USER}$
+collection = ^$
+permissions = R
+
+[owner-principal]
+user = ^{PRIMARY_USER}$
+collection = ^{PRIMARY_USER}$
+permissions = RW
+
+[owner-collections]
+user = ^{PRIMARY_USER}$
+collection = ^{PRIMARY_USER}/[^/]+$
+permissions = rw
+
+# Partner user has read-only access to the designated shared calendar collection
+# (and principal discovery so iOS Apple Calendar can subscribe cleanly).
+[partner-root]
+user = ^{PARTNER_USER}$
+collection = ^$
+permissions = R
+
+[partner-shared-read]
+user = ^{PARTNER_USER}$
+collection = ^{PRIMARY_USER}/{SHARED_CALENDAR}$
+permissions = r
+
+[partner-own-principal]
+user = ^{PARTNER_USER}$
+collection = ^{PARTNER_USER}$
+permissions = RW
+
+[partner-own-collections]
+user = ^{PARTNER_USER}$
+collection = ^{PARTNER_USER}/[^/]+$
+permissions = rw

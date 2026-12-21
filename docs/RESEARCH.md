@@ -14,7 +14,7 @@ All facts below were verified directly against Docker Hub images, PyPI, npm, and
 - **Built-in Healthcheck:** `curl --fail http://localhost:5232 || exit 1`
 - **Quirks / Notes:**
   - Supports `htpasswd_encryption = bcrypt` out of the box.
-  - Supports `rights` `type = from_file` with regex rules for owner `RW` and partner read-only `R` sharing.
+  - Supports `rights` `type = from_file` with regex rules. In Radicale 3.9.x, uppercase `R`/`W` apply to root/principal paths and **lowercase `r`/`w`** apply to calendar collections/items (e.g. `collection = ^{user}/[^/]+$` needs `permissions = rw` for `MKCALENDAR`/`PUT`/`DELETE`, and `r` for partner read-only).
   - Returns `DAV:getctag` (`http://calendarserver.org/ns/:getctag`) on `PROPFIND` for lightweight change detection.
 
 ### Vikunja — `vikunja/vikunja:2.9.1` (`latest` verified)
@@ -26,7 +26,9 @@ All facts below were verified directly against Docker Hub images, PyPI, npm, and
   - `VIKUNJA_DATABASE_PATH=/db/vikunja.db`
   - `GODEBUG=multipathtcp=0`
 - **Runtime User:** UID `1000`
-- **SQLite Storage:** Built-in SQLite (no Postgres/MariaDB). Bind mount `./data/vikunja:/db` persists `vikunja.db`. Also `./data/vikunja/files:/app/vikunja/files` if attachments are used.
+- **SQLite Storage:** Built-in SQLite (no Postgres/MariaDB). Bind mount `./data/vikunja:/db` persists `vikunja.db`. Also `./data/vikunja-files:/app/vikunja/files` for attachments.
+- **Image Quirk (Scratch/Distroless):** No `sh`, `wget`, or `curl` inside the container. Use the built-in healthcheck subcommand: `["CMD", "/app/vikunja/vikunja", "healthcheck"]`.
+- **Env Quirk:** `VIKUNJA_SERVICE_JWTSECRET` is deprecated in v2.9.1 in favor of `VIKUNJA_SERVICE_SECRET` (compose maps `.env`'s `VIKUNJA_SERVICE_JWTSECRET` into `VIKUNJA_SERVICE_SECRET`).
 - **REST API v1 Quirks:**
   - Vikunja API v1 uses **`PUT`** to *create* resources (`PUT /api/v1/tokens`, `PUT /api/v1/projects`, `PUT /api/v1/projects/{id}/tasks`) and **`POST`** to *update* them (`POST /api/v1/tasks/{id}`).
   - Health / version endpoint: `GET /api/v1/info` returns HTTP `200` with JSON metadata.

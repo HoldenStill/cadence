@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 config/radicale/users
+config/radicale/rights
 
 # Runtime data & SQLite databases
 data/
