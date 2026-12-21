@@ -191,6 +191,7 @@ class SyncService:
                     continue
 
         result: list[dict[str, Any]] = []
+        task_meta_map = self.db.get_all_task_metadata()
         for t in tasks:
             linked_events = []
             for link in links_by_task.get(t["id"], []):
@@ -206,7 +207,14 @@ class SyncService:
                         "link_type": link["link_type"],
                     }
                 )
-            result.append({**t, "linked_events": linked_events})
+            t_meta = task_meta_map.get(t["id"], {})
+            result.append(
+                {
+                    **t,
+                    "estimate_minutes": t_meta.get("estimate_minutes"),
+                    "linked_events": linked_events,
+                }
+            )
         return result
 
     async def create_event_with_metadata(

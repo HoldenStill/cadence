@@ -181,7 +181,7 @@ def bootstrap_vikunja() -> None:
             update_env_values(ENV_PATH, {"VIKUNJA_SERVICE_ENABLEREGISTRATION": "false"})
             return
 
-    # 3. Create a long-lived API token with full task/project/label permissions.
+    # 3. Create a long-lived API token with full task/project/label/view/relation permissions.
     # Vikunja v1 API uses PUT to create resources.
     from datetime import UTC, datetime, timedelta
 
@@ -191,22 +191,24 @@ def bootstrap_vikunja() -> None:
         "expires_at": expires,
         "permissions": {
             "projects": ["read_all", "create", "update", "delete", "read_one"],
+            "projects_views": ["read_all", "create", "update", "delete", "read_one"],
+            "projects_views_tasks": ["read_all", "create", "update", "delete"],
             "tasks": ["read_all", "create", "update", "delete", "read_one"],
             "labels": ["read_all", "create", "update", "delete", "read_one"],
             "tasks_labels": ["create", "delete", "read_all"],
+            "tasks_relations": ["create", "delete", "read_all"],
         },
     }
     tok_status, tok_resp = _http_json("PUT", f"{base}/tokens", token_payload, token=jwt)
     if tok_status not in (200, 201) or "token" not in tok_resp:
-        print(
-            f"WARN: Full-permission PUT /tokens returned ({tok_status}): {tok_resp}. "
-            "Retrying with route wildcard permissions...",
-            file=sys.stderr,
-        )
-        # Fallback: query available routes from /routes or use JWT if schema differs
         routes_status, routes = _http_json("GET", f"{base}/routes", token=jwt)
         if routes_status == 200 and isinstance(routes, dict):
-            perms = {k: list(v.keys()) for k, v in routes.items() if isinstance(v, dict)}
+            wanted = [
+                k
+                for k in routes.keys()
+                if any(x in k for x in ("project", "task", "label", "bucket", "view", "relation"))
+            ]
+            perms = {k: list(routes[k].keys()) for k in wanted if isinstance(routes[k], dict)}
             tok_status, tok_resp = _http_json(
                 "PUT",
                 f"{base}/tokens",

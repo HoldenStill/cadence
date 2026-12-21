@@ -1,12 +1,18 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
-import type { CalendarEventItem, CalendarViewMode, TaskItem } from "../types";
+import type { AppMode, CalendarEventItem, CalendarViewMode, TaskItem } from "../types";
 
 interface CommandPaletteProps {
   events: CalendarEventItem[];
   tasks: TaskItem[];
   onClose: () => void;
-  onAction: (action: { type: string; view?: CalendarViewMode; event?: CalendarEventItem; task?: TaskItem }) => void;
+  onAction: (action: {
+    type: string;
+    mode?: AppMode;
+    view?: CalendarViewMode;
+    event?: CalendarEventItem;
+    task?: TaskItem;
+  }) => void;
 }
 
 export function CommandPalette({ events, tasks, onClose, onAction }: CommandPaletteProps) {
@@ -14,6 +20,8 @@ export function CommandPalette({ events, tasks, onClose, onAction }: CommandPale
 
   const items = useMemo(() => {
     const base = [
+      { id: "mode-cal", label: "Open Calendar workspace", hint: "1", run: () => onAction({ type: "mode", mode: "calendar" }) },
+      { id: "mode-tasks", label: "Open Tasks workspace", hint: "2", run: () => onAction({ type: "mode", mode: "tasks" }) },
       { id: "new-event", label: "Create new event", hint: "N", run: () => onAction({ type: "new-event" }) },
       { id: "today", label: "Jump to Today", hint: "T", run: () => onAction({ type: "today" }) },
       { id: "day", label: "Switch to Day view", hint: "D", run: () => onAction({ type: "view", view: "timeGridDay" }) },
@@ -41,17 +49,22 @@ export function CommandPalette({ events, tasks, onClose, onAction }: CommandPale
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Command palette">
-        <div className="modal-header">
+        <div className="modal-header cmd-header">
           <input
             type="text"
-            className="input input-full"
+            className="cmd-input"
             placeholder="Type a command or search events and tasks..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
-            style={{ border: "none", background: "transparent", padding: 0 }}
           />
-          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={onClose}
+            aria-label="Close"
+            style={{ flexShrink: 0 }}
+          >
             <X size={16} />
           </button>
         </div>

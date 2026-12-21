@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Draggable } from "@fullcalendar/interaction";
-import { Check, Link2, Plus } from "lucide-react";
+import { Check, Clock, Link2, Plus, Star } from "lucide-react";
 import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
+import { formatEstimate, minutesToDuration } from "../utils/rrule";
 
 interface TaskSidebarProps {
   className?: string;
@@ -51,9 +52,10 @@ export function TaskSidebar({
       eventData: (eventEl) => {
         const taskId = eventEl.getAttribute("data-task-id");
         const title = eventEl.getAttribute("data-task-title") || "Task";
+        const est = Number(eventEl.getAttribute("data-task-estimate") || 0);
         return {
           title,
-          duration: "01:00",
+          duration: minutesToDuration(est),
           create: false,
           extendedProps: {
             sourceTaskId: taskId ? Number(taskId) : undefined,
@@ -201,6 +203,7 @@ export function TaskSidebar({
               className={`task-card fc-draggable-task ${task.done ? "done" : ""}`}
               data-task-id={String(task.id)}
               data-task-title={task.title}
+              data-task-estimate={String(task.estimate_minutes || 60)}
               onClick={() => onSelectTask(task)}
             >
               <button
@@ -215,10 +218,26 @@ export function TaskSidebar({
                 {task.done && <Check size={11} strokeWidth={3} />}
               </button>
               <div className="task-body">
-                <div className="task-title">{task.title}</div>
-                {(task.due_date || task.linked_events.length > 0) && (
+                <div className="task-title" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  {task.is_favorite && (
+                    <Star size={11} fill="#D99A3B" color="#D99A3B" style={{ flexShrink: 0 }} />
+                  )}
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{task.title}</span>
+                </div>
+                {(task.due_date || task.estimate_minutes || task.subtasks.length > 0 || task.linked_events.length > 0) && (
                   <div className="task-meta tabular">
                     {task.due_date && <span>Due {task.due_date.slice(0, 10)}</span>}
+                    {task.estimate_minutes ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                        <Clock size={10} />
+                        {formatEstimate(task.estimate_minutes)}
+                      </span>
+                    ) : null}
+                    {task.subtasks.length > 0 && (
+                      <span>
+                        {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+                      </span>
+                    )}
                     {task.linked_events.length > 0 && (
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
                         <Link2 size={10} />

@@ -1,8 +1,9 @@
 import { FormEvent, useState } from "react";
-import { Calendar, Check, Repeat, Trash2, Unlink, X } from "lucide-react";
-import type { CalendarEventItem, CalendarInfo, ProjectInfo, TaskItem } from "../types";
-import { EVENT_PALETTE } from "../types";
-import { describeRrule, toLocalDateTimeInput } from "../utils/rrule";
+import { Calendar, Check, Plus, Repeat, Star, Trash2, Unlink, X } from "lucide-react";
+import { api } from "../api/client";
+import type { CalendarEventItem, CalendarInfo, LabelItem, ProjectInfo, TaskItem } from "../types";
+import { ESTIMATE_PRESETS, EVENT_PALETTE } from "../types";
+import { describeRrule, TASK_REPEAT_PRESETS, toLocalDateTimeInput } from "../utils/rrule";
 import { RecurrenceModal } from "./RecurrenceModal";
 
 export type DrawerSelection =
@@ -14,7 +15,9 @@ interface InspectorDrawerProps {
   selection: DrawerSelection;
   calendars: CalendarInfo[];
   projects: ProjectInfo[];
+  labels: LabelItem[];
   onClose: () => void;
+  onRefreshTasks: () => Promise<void>;
   onCreateEvent: (payload: {
     title: string;
     start_datetime: string;
@@ -52,6 +55,10 @@ interface InspectorDrawerProps {
       priority: number;
       due_date: string;
       done: boolean;
+      is_favorite: boolean;
+      repeat_after: number;
+      repeat_mode: number;
+      estimate_minutes: number;
     },
   ) => Promise<void>;
   onScheduleTaskQuick: (task: TaskItem) => Promise<void>;
@@ -62,7 +69,9 @@ export function InspectorDrawer({
   selection,
   calendars,
   projects,
+  labels,
   onClose,
+  onRefreshTasks,
   onCreateEvent,
   onSaveEvent,
   onRequestDeleteEvent,
@@ -77,7 +86,9 @@ export function InspectorDrawer({
       <TaskInspector
         task={selection.task}
         projects={projects}
+        labels={labels}
         onClose={onClose}
+        onRefreshTasks={onRefreshTasks}
         onSave={onSaveTask}
         onScheduleQuick={onScheduleTaskQuick}
         onUnlink={onUnlink}
@@ -386,7 +397,9 @@ function EventInspector({
 function TaskInspector({
   task,
   projects,
+  labels,
   onClose,
+  onRefreshTasks,
   onSave,
   onScheduleQuick,
   onUnlink,
@@ -394,7 +407,9 @@ function TaskInspector({
 }: {
   task: TaskItem;
   projects: ProjectInfo[];
+  labels: LabelItem[];
   onClose: () => void;
+  onRefreshTasks: () => Promise<void>;
   onSave: InspectorDrawerProps["onSaveTask"];
   onScheduleQuick: InspectorDrawerProps["onScheduleTaskQuick"];
   onUnlink: InspectorDrawerProps["onUnlink"];
@@ -406,10 +421,24 @@ function TaskInspector({
   const [priority, setPriority] = useState(task.priority);
   const [dueDate, setDueDate] = useState(task.due_date ? task.due_date.slice(0, 10) : "");
   const [done, setDone] = useState(task.done);
+  const [isFavorite, setIsFavorite] = useState(task.is_favorite);
+  const [estimateMinutes, setEstimateMinutes] = useState(task.estimate_minutes || 0);
+  const [repeatKey, setRepeatKey] = useState(() => {
+    const idx = TASK_REPEAT_PRESETS.findIndex(
+      (p) => p.mode === task.repeat_mode && p.seconds === task.repeat_after,
+    );
+    return idx >= 0 ? String(idx) : "0";
+  });
+  const [subtasks, setSubtasks] = useState(task.subtasks);
+  const [newSubtask, setNewSubtask] = useState("");
+  const [attachedLabelIds, setAttachedLabelIds] = useState<number[]>(
+    task.label_items.map((l) => l.id),
+  );
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
+    const preset = TASK_REPEAT_PRESETS[Number(repeatKey)] || TASK_REPEAT_PRESETS[0];
     await onSave(task, {
       title: title.trim(),
       description,
@@ -417,7 +446,46 @@ function TaskInspector({
       priority,
       due_date: dueDate,
       done,
+      is_favorite: isFavorite,
+      repeat_after: preset.seconds,
+      repeat_mode: preset.mode,
+      estimate_minutes: estimateMinutes,
     });
+  }
+
+  async function handleToggleLabel(labelId: number) {
+    const has = attachedLabelIds.includes(labelId);
+    if (has) {
+      await api.detachLabel(task.id, labelId);
+      setAttachedLabelIds((prev) => prev.filter((id) => id !== labelId));
+    } else {
+      await api.attachLabel(task.id, labelId);
+      setAttachedLabelIds((prev) => [...prev, labelId]);
+    }
+    await onRefreshTasks();
+  }
+
+  async function handleAddSubtask() {
+    const text = newSubtask.trim();
+    if (!text) return;
+    setNewSubtask("");
+    const created = await api.createSubtask(task.id, text);
+    setSubtasks((prev) => [...prev, created]);
+    await onRefreshTasks();
+  }
+
+  async function handleToggleSubtask(stId: number, currentDone: boolean) {
+    await api.completeTask(stId, !currentDone);
+    setSubtasks((prev) =>
+      prev.map((s) => (s.id === stId ? { ...s, done: !currentDone } : s)),
+    );
+    await onRefreshTasks();
+  }
+
+  async function handleDeleteSubtask(stId: number) {
+    await api.deleteTask(stId, false);
+    setSubtasks((prev) => prev.filter((s) => s.id !== stId));
+    await onRefreshTasks();
   }
 
   return (
@@ -425,7 +493,17 @@ function TaskInspector({
       <div className="drawer-backdrop" onClick={onClose} />
       <aside className="inspector-drawer" role="dialog" aria-label="Task inspector">
         <div className="drawer-header">
-          <span className="drawer-title">Edit task</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="drawer-title">Edit task</span>
+            <button
+              type="button"
+              className={`star-btn ${isFavorite ? "active" : ""}`}
+              onClick={() => setIsFavorite((v) => !v)}
+              aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
+            >
+              <Star size={15} fill={isFavorite ? "currentColor" : "none"} />
+            </button>
+          </div>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
@@ -479,15 +557,136 @@ function TaskInspector({
             </label>
           </div>
 
+          <div className="field-row">
+            <label className="field">
+              <span className="field-label">Due date</span>
+              <input
+                type="date"
+                className="input tabular"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Time estimate</span>
+              <select
+                className="select-compact"
+                value={String(estimateMinutes)}
+                onChange={(e) => setEstimateMinutes(Number(e.target.value))}
+              >
+                {ESTIMATE_PRESETS.map((p) => (
+                  <option key={p.minutes} value={String(p.minutes)}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           <label className="field">
-            <span className="field-label">Due date</span>
-            <input
-              type="date"
-              className="input tabular"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-            />
+            <span className="field-label">Repeat</span>
+            <select
+              className="select-compact"
+              value={repeatKey}
+              onChange={(e) => setRepeatKey(e.target.value)}
+            >
+              {TASK_REPEAT_PRESETS.map((p, idx) => (
+                <option key={p.label} value={String(idx)}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
           </label>
+
+          {labels.length > 0 && (
+            <div className="field">
+              <span className="field-label">Labels</span>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {labels.map((lbl) => {
+                  const active = attachedLabelIds.includes(lbl.id);
+                  const color = lbl.hex_color || "#5B8DEF";
+                  return (
+                    <button
+                      key={lbl.id}
+                      type="button"
+                      className={`chip-btn ${active ? "active" : ""}`}
+                      style={
+                        active
+                          ? { background: color, borderColor: color, color: "#fff" }
+                          : { borderColor: color, color }
+                      }
+                      onClick={() => void handleToggleLabel(lbl.id)}
+                    >
+                      {lbl.title}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="field">
+            <span className="field-label">
+              Subtasks ({subtasks.filter((s) => s.done).length}/{subtasks.length})
+            </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {subtasks.map((st) => (
+                <div key={st.id} className="subtask-row">
+                  <button
+                    type="button"
+                    className={`task-check ${st.done ? "checked" : ""}`}
+                    onClick={() => void handleToggleSubtask(st.id, st.done)}
+                    aria-label={`Toggle ${st.title}`}
+                  >
+                    {st.done && <Check size={10} strokeWidth={3} />}
+                  </button>
+                  <span
+                    style={{
+                      flex: 1,
+                      fontSize: 13,
+                      textDecoration: st.done ? "line-through" : "none",
+                      opacity: st.done ? 0.6 : 1,
+                    }}
+                  >
+                    {st.title}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => void handleDeleteSubtask(st.id)}
+                    aria-label={`Delete ${st.title}`}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+              <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                <input
+                  type="text"
+                  className="input"
+                  style={{ flex: 1 }}
+                  placeholder="Add subtask..."
+                  value={newSubtask}
+                  onChange={(e) => setNewSubtask(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAddSubtask();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => void handleAddSubtask()}
+                  aria-label="Add subtask"
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
 
           <label className="field">
             <span className="field-label">Notes</span>
@@ -510,7 +709,9 @@ function TaskInspector({
                 <div key={le.link_id} className="task-card" style={{ cursor: "default", alignItems: "center" }}>
                   <div className="task-body">
                     <div className="task-title">{le.title || le.event_uid}</div>
-                    {le.start && <div className="task-meta tabular">{le.start.slice(0, 16).replace("T", " ")}</div>}
+                    {le.start && (
+                      <div className="task-meta tabular">{le.start.slice(0, 16).replace("T", " ")}</div>
+                    )}
                   </div>
                   <button
                     type="button"

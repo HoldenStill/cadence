@@ -1,4 +1,16 @@
+export type AppMode = "calendar" | "tasks";
 export type CalendarViewMode = "timeGridDay" | "timeGridWeek" | "dayGridMonth";
+export type TasksLayoutMode = "list" | "kanban";
+export type SmartListKey =
+  | "all"
+  | "inbox"
+  | "today"
+  | "upcoming"
+  | "overdue"
+  | "favorites"
+  | "completed";
+export type TaskSortKey = "due_date" | "priority" | "title" | "created";
+export type TaskGroupKey = "none" | "project" | "priority" | "due_date";
 export type RecurrenceScope = "all" | "single" | "following";
 export type LinkType = "time_block" | "deadline" | "related";
 export type CompletionState = "none" | "open" | "partial" | "all_done";
@@ -39,8 +51,8 @@ export interface CalendarEventItem {
   end: string;
   all_day: boolean;
   timezone: string | null;
-  description: string | NoneOrStr;
-  location: string | NoneOrStr;
+  description: string | null;
+  location: string | null;
   rrule: string | null;
   is_recurring: boolean;
   occurrence_start: string | null;
@@ -54,13 +66,35 @@ export interface CalendarEventItem {
   linked_total_count: number;
 }
 
-type NoneOrStr = string | null;
-
 export interface ProjectInfo {
   id: number;
   title: string;
   hex_color: string | null;
   description: string | null;
+  is_archived: boolean;
+  is_favorite: boolean;
+  kanban_view_id: number | null;
+}
+
+export interface LabelItem {
+  id: number;
+  title: string;
+  hex_color: string | null;
+}
+
+export interface SubtaskItem {
+  id: number;
+  title: string;
+  done: boolean;
+  project_id: number;
+}
+
+export interface BucketItem {
+  id: number;
+  title: string;
+  position: number;
+  project_view_id: number;
+  is_done_bucket: boolean;
 }
 
 export interface TaskItem {
@@ -71,7 +105,15 @@ export interface TaskItem {
   project_id: number;
   priority: number;
   due_date: string | null;
+  is_favorite: boolean;
+  repeat_after: number;
+  repeat_mode: number;
+  bucket_id: number;
+  estimate_minutes: number | null;
+  created: string | null;
   labels: string[];
+  label_items: LabelItem[];
+  subtasks: SubtaskItem[];
   linked_events: LinkedEventSummary[];
 }
 
@@ -92,4 +134,25 @@ export const EVENT_PALETTE = [
   { name: "Sage", hex: "#56A36E" },
   { name: "Slate", hex: "#6E7B8B" },
   { name: "Coral", hex: "#DC7653" },
+] as const;
+
+export const PRIORITY_LABELS: Record<number, { label: string; color: string }> = {
+  0: { label: "None", color: "var(--text-muted)" },
+  1: { label: "Low", color: "#6E7B8B" },
+  2: { label: "Medium", color: "#5B8DEF" },
+  3: { label: "High", color: "#D99A3B" },
+  4: { label: "Urgent", color: "#E5534B" },
+  5: { label: "Critical", color: "#E5534B" },
+};
+
+export const ESTIMATE_PRESETS = [
+  { label: "None", minutes: 0 },
+  { label: "15m", minutes: 15 },
+  { label: "30m", minutes: 30 },
+  { label: "45m", minutes: 45 },
+  { label: "1h", minutes: 60 },
+  { label: "1.5h", minutes: 90 },
+  { label: "2h", minutes: 120 },
+  { label: "3h", minutes: 180 },
+  { label: "4h", minutes: 240 },
 ] as const;

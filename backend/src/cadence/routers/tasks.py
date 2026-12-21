@@ -1,12 +1,27 @@
-"""Task and project routes backed by Vikunja REST API v1."""
+"""Task, project, bucket, label, and subtask routes backed by Vikunja REST API v1."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from cadence.auth import require_ui_auth
-from cadence.deps import get_sync, get_vikunja
-from cadence.models import ProjectOut, TaskCreate, TaskOut, TaskUpdate
+from cadence.db import OverlayDB
+from cadence.deps import get_db, get_sync, get_vikunja
+from cadence.models import (
+    BucketCreate,
+    BucketOut,
+    LabelCreate,
+    LabelOut,
+    LabelUpdate,
+    ProjectCreate,
+    ProjectOut,
+    ProjectUpdate,
+    SubtaskCreate,
+    SubtaskOut,
+    TaskCreate,
+    TaskOut,
+    TaskUpdate,
+)
 from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
 
@@ -17,11 +32,96 @@ router = APIRouter(
 )
 
 
+# ------------------------------------------------------------------
+# Projects & Kanban Buckets
+# ------------------------------------------------------------------
 @router.get("/projects", response_model=list[ProjectOut])
-async def list_projects(vikunja: VikunjaClient = Depends(get_vikunja)):
-    return await vikunja.list_projects()
+async def list_projects(
+    include_archived: bool = Query(default=False),
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    return await vikunja.list_projects(include_archived=include_archived)
 
 
+@router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
+async def create_project(payload: ProjectCreate, vikunja: VikunjaClient = Depends(get_vikunja)):
+    return await vikunja.create_project(**payload.model_dump())
+
+
+@router.patch("/projects/{project_id}", response_model=ProjectOut)
+async def update_project(
+    project_id: int,
+    payload: ProjectUpdate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    return await vikunja.update_project(project_id, **payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id: int, vikunja: VikunjaClient = Depends(get_vikunja)):
+    deleted = await vikunja.delete_project(project_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    return {"deleted": True, "project_id": project_id}
+
+
+@router.get("/projects/{project_id}/buckets", response_model=list[BucketOut])
+async def list_project_buckets(
+    project_id: int,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    return await vikunja.list_project_buckets(project_id)
+
+
+@router.post(
+    "/projects/{project_id}/buckets",
+    response_model=BucketOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_project_bucket(
+    project_id: int,
+    payload: BucketCreate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    try:
+        return await vikunja.create_project_bucket(project_id, payload.title)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ------------------------------------------------------------------
+# Labels
+# ------------------------------------------------------------------
+@router.get("/labels", response_model=list[LabelOut])
+async def list_labels(vikunja: VikunjaClient = Depends(get_vikunja)):
+    return await vikunja.list_labels()
+
+
+@router.post("/labels", response_model=LabelOut, status_code=status.HTTP_201_CREATED)
+async def create_label(payload: LabelCreate, vikunja: VikunjaClient = Depends(get_vikunja)):
+    return await vikunja.create_label(title=payload.title, hex_color=payload.hex_color)
+
+
+@router.patch("/labels/{label_id}", response_model=LabelOut)
+async def update_label(
+    label_id: int,
+    payload: LabelUpdate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    return await vikunja.update_label(label_id, **payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/labels/{label_id}")
+async def delete_label(label_id: int, vikunja: VikunjaClient = Depends(get_vikunja)):
+    deleted = await vikunja.delete_label(label_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Label {label_id} not found")
+    return {"deleted": True, "label_id": label_id}
+
+
+# ------------------------------------------------------------------
+# Tasks, Labels Attach/Detach, and Subtasks
+# ------------------------------------------------------------------
 @router.get("/tasks", response_model=list[TaskOut])
 async def list_tasks(
     project_id: int | None = Query(default=None),
@@ -37,9 +137,17 @@ async def list_tasks(
 
 
 @router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
-async def create_task(payload: TaskCreate, vikunja: VikunjaClient = Depends(get_vikunja)):
-    created = await vikunja.create_task(**payload.model_dump())
-    return {**created, "linked_events": []}
+async def create_task(
+    payload: TaskCreate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+    db: OverlayDB = Depends(get_db),
+):
+    data = payload.model_dump()
+    estimate = data.pop("estimate_minutes", None)
+    created = await vikunja.create_task(**data)
+    if estimate is not None:
+        db.upsert_task_metadata(created["id"], estimate_minutes=estimate)
+    return {**created, "estimate_minutes": estimate, "linked_events": []}
 
 
 @router.patch("/tasks/{task_id}", response_model=TaskOut)
@@ -48,8 +156,31 @@ async def update_task(
     payload: TaskUpdate,
     sync: SyncService = Depends(get_sync),
     vikunja: VikunjaClient = Depends(get_vikunja),
+    db: OverlayDB = Depends(get_db),
 ):
-    updated = await vikunja.update_task(task_id, **payload.model_dump(exclude_unset=True))
+    data = payload.model_dump(exclude_unset=True)
+    if "estimate_minutes" in data:
+        est = data.pop("estimate_minutes")
+        db.upsert_task_metadata(task_id, estimate_minutes=est or None)
+
+    bucket_id = data.pop("bucket_id", None)
+    if data:
+        updated = await vikunja.update_task(task_id, **data)
+    else:
+        updated = await vikunja.get_task(task_id)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if bucket_id is not None:
+        view = await vikunja.get_kanban_view(updated["project_id"])
+        if view:
+            await vikunja.move_task_to_bucket(
+                updated["project_id"],
+                int(view["id"]),
+                bucket_id,
+                task_id,
+            )
+
     enriched = await sync.list_enriched_tasks(include_done=True)
     for t in enriched:
         if t["id"] == task_id:
@@ -70,6 +201,42 @@ async def complete_task(
         if t["id"] == task_id:
             return t
     return {**updated, "linked_events": []}
+
+
+@router.post("/tasks/{task_id}/labels/{label_id}")
+async def attach_task_label(
+    task_id: int,
+    label_id: int,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    await vikunja.attach_label(task_id, label_id)
+    return {"attached": True, "task_id": task_id, "label_id": label_id}
+
+
+@router.delete("/tasks/{task_id}/labels/{label_id}")
+async def detach_task_label(
+    task_id: int,
+    label_id: int,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    await vikunja.detach_label(task_id, label_id)
+    return {"detached": True, "task_id": task_id, "label_id": label_id}
+
+
+@router.post(
+    "/tasks/{task_id}/subtasks",
+    response_model=SubtaskOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_subtask(
+    task_id: int,
+    payload: SubtaskCreate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    try:
+        return await vikunja.create_subtask(task_id, payload.title)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.delete("/tasks/{task_id}")

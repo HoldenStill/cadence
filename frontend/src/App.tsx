@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type FullCalendar from "@fullcalendar/react";
 import { api } from "./api/client";
+import { AppRail } from "./components/AppRail";
 import { CalendarView } from "./components/CalendarView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
@@ -9,11 +10,14 @@ import { LoginScreen } from "./components/LoginScreen";
 import { ScopeDialog } from "./components/ScopeDialog";
 import { SettingsModal } from "./components/SettingsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
+import { TasksView } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
 import type {
+  AppMode,
   CalendarEventItem,
   CalendarInfo,
   CalendarViewMode,
+  LabelItem,
   ProjectInfo,
   RecurrenceScope,
   TaskItem,
@@ -29,14 +33,16 @@ const DEFAULT_SETTINGS: UISettings = {
 };
 
 export function App() {
-  const calendarRef = useRef<FullCalendar | null>(null);
+  const calendarRef = useRef<FullCalendar>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
+  const [mode, setMode] = useState<AppMode>("calendar");
   const [settings, setSettings] = useState<UISettings>(DEFAULT_SETTINGS);
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [labels, setLabels] = useState<LabelItem[]>([]);
+  const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
   const [events, setEvents] = useState<CalendarEventItem[]>([]);
 
   const [view, setView] = useState<CalendarViewMode>("timeGridWeek");
@@ -70,7 +76,6 @@ export function App() {
     }, 2600);
   }, []);
 
-  // Apply theme to document & localStorage
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
     try {
@@ -80,48 +85,49 @@ export function App() {
     }
   }, [settings.theme]);
 
-  // Initial session check
   useEffect(() => {
     api
       .session()
-      .then((res) => {
-        setAuthenticated(res.authenticated);
-      })
+      .then((res) => setAuthenticated(res.authenticated))
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthChecked(true));
   }, []);
 
-  const refreshEvents = useCallback(async (startIso?: string, endIso?: string) => {
-    const targetStart = startIso || range?.start;
-    const targetEnd = endIso || range?.end;
-    if (!targetStart || !targetEnd) return;
-    try {
-      const data = await api.listEvents(targetStart, targetEnd);
-      setEvents(data);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to load events");
-    }
-  }, [range, notify]);
+  const refreshEvents = useCallback(
+    async (startIso?: string, endIso?: string) => {
+      const targetStart = startIso || range?.start;
+      const targetEnd = endIso || range?.end;
+      if (!targetStart || !targetEnd) return;
+      try {
+        const data = await api.listEvents(targetStart, targetEnd);
+        setEvents(data);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Failed to load events");
+      }
+    },
+    [range, notify],
+  );
 
   const refreshTasks = useCallback(async () => {
     try {
-      const data = await api.listTasks(selectedProjectId, showDone);
-      setTasks(data);
+      const [taskData, projData, lblData] = await Promise.all([
+        api.listTasks(null, true),
+        api.listProjects(),
+        api.listLabels(),
+      ]);
+      setAllTasks(taskData);
+      setProjects(projData);
+      setLabels(lblData);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load tasks");
     }
-  }, [selectedProjectId, showDone, notify]);
+  }, [notify]);
 
   const refreshBootstrap = useCallback(async () => {
     try {
-      const [s, cals, projs] = await Promise.all([
-        api.getSettings(),
-        api.listCalendars(),
-        api.listProjects(),
-      ]);
+      const [s, cals] = await Promise.all([api.getSettings(), api.listCalendars()]);
       setSettings(s);
       setCalendars(cals);
-      setProjects(projs);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load workspace");
     }
@@ -130,12 +136,8 @@ export function App() {
   useEffect(() => {
     if (!authenticated) return;
     void refreshBootstrap();
-  }, [authenticated, refreshBootstrap]);
-
-  useEffect(() => {
-    if (!authenticated) return;
     void refreshTasks();
-  }, [authenticated, refreshTasks]);
+  }, [authenticated, refreshBootstrap, refreshTasks]);
 
   useEffect(() => {
     if (!authenticated || !range) return;
@@ -147,7 +149,18 @@ export function App() {
     [events, settings.hidden_calendars],
   );
 
+  const sidebarTasks = useMemo(() => {
+    return allTasks.filter((t) => {
+      if (!showDone && t.done) return false;
+      if (selectedProjectId !== null && t.project_id !== selectedProjectId) return false;
+      return true;
+    });
+  }, [allTasks, showDone, selectedProjectId]);
+
+  const openTaskCount = useMemo(() => allTasks.filter((t) => !t.done).length, [allTasks]);
+
   const changeView = useCallback((next: CalendarViewMode) => {
+    setMode("calendar");
     setView(next);
     calendarRef.current?.getApi().changeView(next);
   }, []);
@@ -173,7 +186,6 @@ export function App() {
     setDrawer({ kind: "new-event", start: start.toISOString(), end: end.toISOString(), allDay: false });
   }, []);
 
-  // Keyboard shortcuts
   useEffect(() => {
     if (!authenticated) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -195,7 +207,9 @@ export function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const k = e.key.toLowerCase();
-      if (k === "d") changeView("timeGridDay");
+      if (k === "1") setMode("calendar");
+      else if (k === "2") setMode("tasks");
+      else if (k === "d") changeView("timeGridDay");
       else if (k === "w") changeView("timeGridWeek");
       else if (k === "m") changeView("dayGridMonth");
       else if (k === "t") calendarRef.current?.getApi().today();
@@ -207,13 +221,8 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authenticated, changeView, openNewEventNow]);
 
-  if (!authChecked) {
-    return null;
-  }
-
-  if (!authenticated) {
-    return <LoginScreen onSuccess={() => setAuthenticated(true)} />;
-  }
+  if (!authChecked) return null;
+  if (!authenticated) return <LoginScreen onSuccess={() => setAuthenticated(true)} />;
 
   async function handleToggleCalendar(calId: string) {
     const hidden = settings.hidden_calendars.includes(calId)
@@ -239,16 +248,31 @@ export function App() {
     await Promise.all([refreshTasks(), refreshEvents()]);
   }
 
+  async function handleToggleFavorite(task: TaskItem) {
+    await api.updateTask(task.id, { is_favorite: !task.is_favorite });
+    await refreshTasks();
+  }
+
   async function handleExternalTaskDrop(taskId: number, startIso: string) {
+    const task = allTasks.find((t) => t.id === taskId);
+    const duration = task?.estimate_minutes && task.estimate_minutes > 0 ? task.estimate_minutes : 60;
     const defaultCal = calendars[0]?.id || null;
     await api.scheduleTask({
       task_id: taskId,
       start_datetime: startIso,
-      duration_minutes: 60,
+      duration_minutes: duration,
       calendar_id: defaultCal,
     });
     await Promise.all([refreshEvents(), refreshTasks()]);
     notify("Task scheduled");
+  }
+
+  async function handleScheduleTaskQuick(task: TaskItem) {
+    const start = new Date();
+    start.setMinutes(0, 0, 0);
+    start.setHours(start.getHours() + 1);
+    await handleExternalTaskDrop(task.id, start.toISOString());
+    setDrawer(null);
   }
 
   async function handleSaveEvent(
@@ -332,6 +356,7 @@ export function App() {
   return (
     <div className="app-shell">
       <TopBar
+        mode={mode}
         title={rangeTitle}
         view={view}
         theme={settings.theme}
@@ -352,63 +377,97 @@ export function App() {
         <div className="segmented">
           <button
             type="button"
-            className={mobileTab === "calendar" ? "active" : ""}
-            onClick={() => setMobileTab("calendar")}
+            className={mobileTab === "calendar" && mode === "calendar" ? "active" : ""}
+            onClick={() => {
+              setMode("calendar");
+              setMobileTab("calendar");
+            }}
           >
             Calendar
           </button>
           <button
             type="button"
-            className={mobileTab === "tasks" ? "active" : ""}
-            onClick={() => setMobileTab("tasks")}
+            className={mode === "tasks" || mobileTab === "tasks" ? "active" : ""}
+            onClick={() => {
+              setMode("tasks");
+              setMobileTab("tasks");
+            }}
           >
-            Tasks ({tasks.length})
+            Tasks ({openTaskCount})
           </button>
         </div>
       </div>
 
       <div className="workspace">
-        <TaskSidebar
-          className={`${!sidebarOpen ? "collapsed" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
-          calendars={calendars}
-          hiddenCalendars={settings.hidden_calendars}
-          onToggleCalendar={(id) => void handleToggleCalendar(id)}
-          onCreateCalendar={handleCreateCalendar}
-          projects={projects}
-          selectedProjectId={selectedProjectId}
-          onSelectProject={setSelectedProjectId}
-          showDone={showDone}
-          onToggleShowDone={() => setShowDone((v) => !v)}
-          tasks={tasks}
-          onQuickAddTask={handleQuickAddTask}
-          onToggleTaskDone={handleToggleTaskDone}
-          onSelectTask={(task) => setDrawer({ kind: "task", task })}
+        <AppRail
+          mode={mode}
+          openTaskCount={openTaskCount}
+          onChangeMode={(next) => {
+            setMode(next);
+            setMobileTab(next);
+          }}
         />
 
-        <CalendarView
-          className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
-          calendarRef={calendarRef}
-          view={view}
-          settings={settings}
-          events={visibleEvents}
-          onDatesSet={(start, end, title) => {
-            setRangeTitle(title);
-            setRange((prev) =>
-              prev && prev.start === start && prev.end === end ? prev : { start, end },
-            );
-          }}
-          onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
-          onEventClick={(event) => setDrawer({ kind: "event", event })}
-          onEventDrop={handleMoveOrResize}
-          onEventResize={handleMoveOrResize}
-          onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
-          onToggleEventComplete={(ev) => {
-            const nextDone = ev.completion_state !== "all_done";
-            void api.completeEvent(ev.uid, nextDone).then(async () => {
-              await Promise.all([refreshEvents(), refreshTasks()]);
-            });
-          }}
-        />
+        {mode === "tasks" ? (
+          <TasksView
+            tasks={allTasks}
+            projects={projects}
+            labels={labels}
+            onRefreshAll={async () => {
+              await Promise.all([refreshTasks(), refreshEvents()]);
+            }}
+            onSelectTask={(task) => setDrawer({ kind: "task", task })}
+            onToggleTaskDone={handleToggleTaskDone}
+            onToggleFavorite={handleToggleFavorite}
+            onScheduleTask={handleScheduleTaskQuick}
+            onRequestDeleteTask={handleRequestDeleteTask}
+            notify={notify}
+          />
+        ) : (
+          <>
+            <TaskSidebar
+              className={`${!sidebarOpen ? "collapsed" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
+              calendars={calendars}
+              hiddenCalendars={settings.hidden_calendars}
+              onToggleCalendar={(id) => void handleToggleCalendar(id)}
+              onCreateCalendar={handleCreateCalendar}
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              onSelectProject={setSelectedProjectId}
+              showDone={showDone}
+              onToggleShowDone={() => setShowDone((v) => !v)}
+              tasks={sidebarTasks}
+              onQuickAddTask={handleQuickAddTask}
+              onToggleTaskDone={handleToggleTaskDone}
+              onSelectTask={(task) => setDrawer({ kind: "task", task })}
+            />
+
+            <CalendarView
+              className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
+              calendarRef={calendarRef}
+              view={view}
+              settings={settings}
+              events={visibleEvents}
+              onDatesSet={(start, end, title) => {
+                setRangeTitle(title);
+                setRange((prev) =>
+                  prev && prev.start === start && prev.end === end ? prev : { start, end },
+                );
+              }}
+              onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
+              onEventClick={(event) => setDrawer({ kind: "event", event })}
+              onEventDrop={handleMoveOrResize}
+              onEventResize={handleMoveOrResize}
+              onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
+              onToggleEventComplete={(ev) => {
+                const nextDone = ev.completion_state !== "all_done";
+                void api.completeEvent(ev.uid, nextDone).then(async () => {
+                  await Promise.all([refreshEvents(), refreshTasks()]);
+                });
+              }}
+            />
+          </>
+        )}
       </div>
 
       {drawer && (
@@ -416,7 +475,11 @@ export function App() {
           selection={drawer}
           calendars={calendars}
           projects={projects}
+          labels={labels}
           onClose={() => setDrawer(null)}
+          onRefreshTasks={async () => {
+            await Promise.all([refreshTasks(), refreshEvents()]);
+          }}
           onCreateEvent={async (payload) => {
             await api.createEvent({ ...payload, timezone: settings.timezone });
             setDrawer(null);
@@ -442,13 +505,7 @@ export function App() {
             await Promise.all([refreshTasks(), refreshEvents()]);
             notify("Task saved");
           }}
-          onScheduleTaskQuick={async (task) => {
-            const start = new Date();
-            start.setMinutes(0, 0, 0);
-            start.setHours(start.getHours() + 1);
-            await handleExternalTaskDrop(task.id, start.toISOString());
-            setDrawer(null);
-          }}
+          onScheduleTaskQuick={handleScheduleTaskQuick}
           onRequestDeleteTask={handleRequestDeleteTask}
         />
       )}
@@ -456,10 +513,13 @@ export function App() {
       {showCommand && (
         <CommandPalette
           events={visibleEvents}
-          tasks={tasks}
+          tasks={allTasks}
           onClose={() => setShowCommand(false)}
           onAction={(action) => {
-            if (action.type === "new-event") openNewEventNow();
+            if (action.type === "mode" && action.mode) {
+              setMode(action.mode);
+              setMobileTab(action.mode);
+            } else if (action.type === "new-event") openNewEventNow();
             else if (action.type === "today") calendarRef.current?.getApi().today();
             else if (action.type === "view" && action.view) changeView(action.view);
             else if (action.type === "theme") {

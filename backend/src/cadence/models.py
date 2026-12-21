@@ -114,6 +114,62 @@ class ProjectOut(BaseModel):
     title: str
     hex_color: str | None = None
     description: str | None = None
+    is_archived: bool = False
+    is_favorite: bool = False
+    kanban_view_id: int | None = None
+
+
+class ProjectCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    hex_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    description: str | None = None
+
+
+class ProjectUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    hex_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    description: str | None = None
+    is_archived: bool | None = None
+    is_favorite: bool | None = None
+
+
+class LabelOut(BaseModel):
+    id: int
+    title: str
+    hex_color: str | None = None
+
+
+class LabelCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=80)
+    hex_color: str = Field(default="#5B8DEF", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class LabelUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    hex_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class SubtaskOut(BaseModel):
+    id: int
+    title: str
+    done: bool = False
+    project_id: int = 1
+
+
+class SubtaskCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+
+
+class BucketOut(BaseModel):
+    id: int
+    title: str
+    position: float = 0
+    project_view_id: int
+    is_done_bucket: bool = False
+
+
+class BucketCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=80)
 
 
 class TaskOut(BaseModel):
@@ -124,7 +180,15 @@ class TaskOut(BaseModel):
     project_id: int
     priority: int = 0
     due_date: str | None = None
+    is_favorite: bool = False
+    repeat_after: int = 0
+    repeat_mode: int = 0
+    bucket_id: int = 0
+    estimate_minutes: int | None = None
+    created: str | None = None
     labels: list[str] = Field(default_factory=list)
+    label_items: list[LabelOut] = Field(default_factory=list)
+    subtasks: list[SubtaskOut] = Field(default_factory=list)
     linked_events: list[LinkedEventSummary] = Field(default_factory=list)
 
 
@@ -134,7 +198,12 @@ class TaskCreate(BaseModel):
     description: str | None = None
     due_date: str | None = None
     priority: int | None = Field(default=None, ge=0, le=5)
+    is_favorite: bool | None = None
+    repeat_after: int | None = Field(default=None, ge=0)
+    repeat_mode: int | None = Field(default=None, ge=0, le=2)
+    estimate_minutes: int | None = Field(default=None, ge=5, le=1440)
     labels: list[str] | None = None
+    label_ids: list[int] | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -144,6 +213,11 @@ class TaskUpdate(BaseModel):
     priority: int | None = Field(default=None, ge=0, le=5)
     done: bool | None = None
     project_id: int | None = None
+    is_favorite: bool | None = None
+    repeat_after: int | None = Field(default=None, ge=0)
+    repeat_mode: int | None = Field(default=None, ge=0, le=2)
+    bucket_id: int | None = None
+    estimate_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 class LinkCreate(BaseModel):

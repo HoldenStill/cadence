@@ -1,8 +1,11 @@
 import type {
+  BucketItem,
   CalendarEventItem,
   CalendarInfo,
+  LabelItem,
   ProjectInfo,
   RecurrenceScope,
+  SubtaskItem,
   TaskItem,
   UISettings,
 } from "../types";
@@ -127,7 +130,46 @@ export const api = {
     );
   },
 
-  listProjects: () => req<ProjectInfo[]>("/api/projects"),
+  // Projects & Buckets
+  listProjects: (includeArchived = false) =>
+    req<ProjectInfo[]>(`/api/projects?include_archived=${includeArchived ? "true" : "false"}`),
+  createProject: (payload: { title: string; hex_color?: string | null; description?: string | null }) =>
+    req<ProjectInfo>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (
+    id: number,
+    payload: { title?: string; hex_color?: string | null; description?: string | null; is_archived?: boolean; is_favorite?: boolean },
+  ) =>
+    req<ProjectInfo>(`/api/projects/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (id: number) =>
+    req<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  listProjectBuckets: (projectId: number) =>
+    req<BucketItem[]>(`/api/projects/${projectId}/buckets`),
+  createProjectBucket: (projectId: number, title: string) =>
+    req<BucketItem>(`/api/projects/${projectId}/buckets`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+
+  // Labels
+  listLabels: () => req<LabelItem[]>("/api/labels"),
+  createLabel: (title: string, hex_color: string) =>
+    req<LabelItem>("/api/labels", {
+      method: "POST",
+      body: JSON.stringify({ title, hex_color }),
+    }),
+  deleteLabel: (id: number) => req<{ deleted: boolean }>(`/api/labels/${id}`, { method: "DELETE" }),
+  attachLabel: (taskId: number, labelId: number) =>
+    req<{ attached: boolean }>(`/api/tasks/${taskId}/labels/${labelId}`, { method: "POST" }),
+  detachLabel: (taskId: number, labelId: number) =>
+    req<{ detached: boolean }>(`/api/tasks/${taskId}/labels/${labelId}`, { method: "DELETE" }),
+
+  // Tasks & Subtasks
   listTasks: (projectId?: number | null, includeDone = false) => {
     const params = new URLSearchParams({ include_done: includeDone ? "true" : "false" });
     if (projectId !== null && projectId !== undefined) {
@@ -141,6 +183,11 @@ export const api = {
     description?: string | null;
     due_date?: string | null;
     priority?: number | null;
+    is_favorite?: boolean;
+    repeat_after?: number;
+    repeat_mode?: number;
+    estimate_minutes?: number | null;
+    label_ids?: number[];
   }) =>
     req<TaskItem>("/api/tasks", {
       method: "POST",
@@ -155,6 +202,11 @@ export const api = {
       priority?: number;
       done?: boolean;
       project_id?: number;
+      is_favorite?: boolean;
+      repeat_after?: number;
+      repeat_mode?: number;
+      bucket_id?: number;
+      estimate_minutes?: number;
     },
   ) =>
     req<TaskItem>(`/api/tasks/${id}`, {
@@ -164,6 +216,11 @@ export const api = {
   completeTask: (id: number, done: boolean) =>
     req<TaskItem>(`/api/tasks/${id}/complete?done=${done ? "true" : "false"}`, {
       method: "POST",
+    }),
+  createSubtask: (parentTaskId: number, title: string) =>
+    req<SubtaskItem>(`/api/tasks/${parentTaskId}/subtasks`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
     }),
   deleteTask: (id: number, deleteLinkedEvents = false) =>
     req<{ deleted: boolean; linked_events_deleted: number }>(

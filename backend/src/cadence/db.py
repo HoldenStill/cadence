@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS ui_settings (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS task_metadata (
+    vikunja_task_id INTEGER PRIMARY KEY,
+    estimate_minutes INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 """
 
 
@@ -201,11 +207,44 @@ class OverlayDB:
 
     def delete_links_for_task(self, task_id: int) -> int:
         with self.connection() as conn:
+            conn.execute("DELETE FROM task_metadata WHERE vikunja_task_id = ?", (task_id,))
             cur = conn.execute(
                 "DELETE FROM task_event_links WHERE vikunja_task_id = ?",
                 (task_id,),
             )
             return cur.rowcount
+
+    # ------------------------------------------------------------------
+    # task_metadata (time estimates & suite overlay fields)
+    # ------------------------------------------------------------------
+    def get_all_task_metadata(self) -> dict[int, dict[str, Any]]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT vikunja_task_id, estimate_minutes, updated_at FROM task_metadata"
+            ).fetchall()
+            return {int(r["vikunja_task_id"]): dict(r) for r in rows}
+
+    def upsert_task_metadata(
+        self,
+        task_id: int,
+        *,
+        estimate_minutes: int | None = None,
+    ) -> dict[str, Any]:
+        with self.connection() as conn:
+            conn.execute(
+                "INSERT INTO task_metadata (vikunja_task_id, estimate_minutes, updated_at) "
+                "VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) "
+                "ON CONFLICT(vikunja_task_id) DO UPDATE SET "
+                "estimate_minutes = excluded.estimate_minutes, "
+                "updated_at = excluded.updated_at",
+                (task_id, estimate_minutes),
+            )
+            row = conn.execute(
+                "SELECT vikunja_task_id, estimate_minutes, updated_at "
+                "FROM task_metadata WHERE vikunja_task_id = ?",
+                (task_id,),
+            ).fetchone()
+            return dict(row)
 
     def prune_orphaned_events(self, valid_event_uids: set[str]) -> dict[str, int]:
         """Remove links and metadata referencing events no longer in Radicale."""
