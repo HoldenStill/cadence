@@ -1,0 +1,303 @@
+"""SQLite WAL-mode overlay database manager and schema initialization."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS task_event_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vikunja_task_id INTEGER NOT NULL,
+    radicale_event_uid TEXT NOT NULL,
+    calendar_id TEXT NOT NULL,
+    link_type TEXT NOT NULL CHECK (link_type IN ('time_block', 'deadline', 'related')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE(vikunja_task_id, radicale_event_uid, link_type)
+);
+CREATE INDEX IF NOT EXISTS idx_links_task ON task_event_links(vikunja_task_id);
+CREATE INDEX IF NOT EXISTS idx_links_event ON task_event_links(radicale_event_uid);
+
+CREATE TABLE IF NOT EXISTS event_metadata (
+    radicale_event_uid TEXT PRIMARY KEY,
+    color_hex TEXT,
+    icon TEXT,
+    notes_md TEXT,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS caldav_cache (
+    calendar_url TEXT PRIMARY KEY,
+    ctag TEXT NOT NULL,
+    display_name TEXT,
+    color_hex TEXT,
+    events_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS ui_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+"""
+
+
+class OverlayDB:
+    """Thread-safe SQLite WAL overlay store."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    def _init_schema(self) -> None:
+        with self.connection() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    # ------------------------------------------------------------------
+    # event_metadata
+    # ------------------------------------------------------------------
+    def get_event_metadata(self, uid: str) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT radicale_event_uid, color_hex, icon, notes_md, updated_at "
+                "FROM event_metadata WHERE radicale_event_uid = ?",
+                (uid,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_all_event_metadata(self) -> dict[str, dict[str, Any]]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT radicale_event_uid, color_hex, icon, notes_md, updated_at "
+                "FROM event_metadata"
+            ).fetchall()
+            return {r["radicale_event_uid"]: dict(r) for r in rows}
+
+    def upsert_event_metadata(
+        self,
+        uid: str,
+        color_hex: str | None = None,
+        icon: str | None = None,
+        notes_md: str | None = None,
+    ) -> dict[str, Any]:
+        with self.connection() as conn:
+            existing = conn.execute(
+                "SELECT color_hex, icon, notes_md FROM event_metadata WHERE radicale_event_uid = ?",
+                (uid,),
+            ).fetchone()
+            if existing:
+                new_color = color_hex if color_hex is not None else existing["color_hex"]
+                new_icon = icon if icon is not None else existing["icon"]
+                new_notes = notes_md if notes_md is not None else existing["notes_md"]
+                conn.execute(
+                    "UPDATE event_metadata SET color_hex = ?, icon = ?, notes_md = ?, "
+                    "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+                    "WHERE radicale_event_uid = ?",
+                    (new_color, new_icon, new_notes, uid),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO event_metadata (radicale_event_uid, color_hex, icon, notes_md) "
+                    "VALUES (?, ?, ?, ?)",
+                    (uid, color_hex, icon, notes_md),
+                )
+            row = conn.execute(
+                "SELECT radicale_event_uid, color_hex, icon, notes_md, updated_at "
+                "FROM event_metadata WHERE radicale_event_uid = ?",
+                (uid,),
+            ).fetchone()
+            return dict(row)
+
+    def delete_event_metadata(self, uid: str) -> None:
+        with self.connection() as conn:
+            conn.execute("DELETE FROM event_metadata WHERE radicale_event_uid = ?", (uid,))
+
+    # ------------------------------------------------------------------
+    # task_event_links
+    # ------------------------------------------------------------------
+    def create_link(
+        self,
+        vikunja_task_id: int,
+        radicale_event_uid: str,
+        calendar_id: str,
+        link_type: str = "time_block",
+    ) -> dict[str, Any]:
+        with self.connection() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO task_event_links "
+                "(vikunja_task_id, radicale_event_uid, calendar_id, link_type) "
+                "VALUES (?, ?, ?, ?)",
+                (vikunja_task_id, radicale_event_uid, calendar_id, link_type),
+            )
+            row = conn.execute(
+                "SELECT * FROM task_event_links "
+                "WHERE vikunja_task_id = ? AND radicale_event_uid = ? AND link_type = ?",
+                (vikunja_task_id, radicale_event_uid, link_type),
+            ).fetchone()
+            return dict(row)
+
+    def list_links(
+        self,
+        task_id: int | None = None,
+        event_uid: str | None = None,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM task_event_links"
+        params: list[Any] = []
+        clauses: list[str] = []
+        if task_id is not None:
+            clauses.append("vikunja_task_id = ?")
+            params.append(task_id)
+        if event_uid is not None:
+            clauses.append("radicale_event_uid = ?")
+            params.append(event_uid)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id ASC"
+        with self.connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_link(self, link_id: int) -> bool:
+        with self.connection() as conn:
+            cur = conn.execute("DELETE FROM task_event_links WHERE id = ?", (link_id,))
+            return cur.rowcount > 0
+
+    def delete_links_for_event(self, event_uid: str) -> int:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM task_event_links WHERE radicale_event_uid = ?",
+                (event_uid,),
+            )
+            return cur.rowcount
+
+    def delete_links_for_task(self, task_id: int) -> int:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM task_event_links WHERE vikunja_task_id = ?",
+                (task_id,),
+            )
+            return cur.rowcount
+
+    def prune_orphaned_events(self, valid_event_uids: set[str]) -> dict[str, int]:
+        """Remove links and metadata referencing events no longer in Radicale."""
+        with self.connection() as conn:
+            link_rows = conn.execute(
+                "SELECT id, radicale_event_uid FROM task_event_links"
+            ).fetchall()
+            orphan_link_ids = [
+                r["id"] for r in link_rows if r["radicale_event_uid"] not in valid_event_uids
+            ]
+            for lid in orphan_link_ids:
+                conn.execute("DELETE FROM task_event_links WHERE id = ?", (lid,))
+
+            meta_rows = conn.execute("SELECT radicale_event_uid FROM event_metadata").fetchall()
+            orphan_meta_uids = [
+                r["radicale_event_uid"]
+                for r in meta_rows
+                if r["radicale_event_uid"] not in valid_event_uids
+            ]
+            for uid in orphan_meta_uids:
+                conn.execute("DELETE FROM event_metadata WHERE radicale_event_uid = ?", (uid,))
+
+            return {
+                "links_pruned": len(orphan_link_ids),
+                "metadata_pruned": len(orphan_meta_uids),
+            }
+
+    def prune_orphaned_tasks(self, valid_task_ids: set[int]) -> int:
+        """Remove links referencing tasks no longer in Vikunja."""
+        with self.connection() as conn:
+            rows = conn.execute("SELECT id, vikunja_task_id FROM task_event_links").fetchall()
+            orphan_ids = [r["id"] for r in rows if r["vikunja_task_id"] not in valid_task_ids]
+            for lid in orphan_ids:
+                conn.execute("DELETE FROM task_event_links WHERE id = ?", (lid,))
+            return len(orphan_ids)
+
+    # ------------------------------------------------------------------
+    # caldav_cache
+    # ------------------------------------------------------------------
+    def get_cache_entry(self, calendar_url: str) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT calendar_url, ctag, display_name, color_hex, events_json, updated_at "
+                "FROM caldav_cache WHERE calendar_url = ?",
+                (calendar_url,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def set_cache_entry(
+        self,
+        calendar_url: str,
+        ctag: str,
+        display_name: str | None,
+        color_hex: str | None,
+        events_map: dict[str, str],
+    ) -> None:
+        payload = json.dumps(events_map)
+        with self.connection() as conn:
+            conn.execute(
+                "INSERT INTO caldav_cache "
+                "(calendar_url, ctag, display_name, color_hex, events_json, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) "
+                "ON CONFLICT(calendar_url) DO UPDATE SET "
+                "ctag = excluded.ctag, "
+                "display_name = excluded.display_name, "
+                "color_hex = excluded.color_hex, "
+                "events_json = excluded.events_json, "
+                "updated_at = excluded.updated_at",
+                (calendar_url, ctag, display_name, color_hex, payload),
+            )
+
+    def delete_cache_entry(self, calendar_url: str) -> None:
+        with self.connection() as conn:
+            conn.execute("DELETE FROM caldav_cache WHERE calendar_url = ?", (calendar_url,))
+
+    # ------------------------------------------------------------------
+    # ui_settings
+    # ------------------------------------------------------------------
+    def get_all_settings(self) -> dict[str, Any]:
+        with self.connection() as conn:
+            rows = conn.execute("SELECT key, value_json FROM ui_settings").fetchall()
+            return {r["key"]: json.loads(r["value_json"]) for r in rows}
+
+    def set_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        with self.connection() as conn:
+            for k, v in updates.items():
+                conn.execute(
+                    "INSERT INTO ui_settings (key, value_json, updated_at) "
+                    "VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) "
+                    "ON CONFLICT(key) DO UPDATE SET "
+                    "value_json = excluded.value_json, "
+                    "updated_at = excluded.updated_at",
+                    (k, json.dumps(v)),
+                )
+        return self.get_all_settings()

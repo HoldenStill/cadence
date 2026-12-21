@@ -1,0 +1,175 @@
+"""Pydantic request and response models for Cadence API."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+RecurrenceScope = Literal["all", "single", "following"]
+LinkType = Literal["time_block", "deadline", "related"]
+CompletionState = Literal["none", "open", "partial", "all_done"]
+
+
+class LoginRequest(BaseModel):
+    password: str
+
+
+class CalendarInfo(BaseModel):
+    id: str
+    url: str
+    name: str
+    color_hex: str | None = None
+    read_only: bool = False
+    ctag: str | None = None
+
+
+class CalendarCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    color_hex: str = Field(default="#5B8DEF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    slug: str | None = None
+
+
+class CalendarUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class LinkedTaskSummary(BaseModel):
+    link_id: int
+    task_id: int
+    title: str
+    done: bool
+    project_id: int | None = None
+    link_type: LinkType = "time_block"
+
+
+class LinkedEventSummary(BaseModel):
+    link_id: int
+    event_uid: str
+    calendar_id: str
+    title: str | None = None
+    start: str | None = None
+    end: str | None = None
+    link_type: LinkType = "time_block"
+
+
+class EventOut(BaseModel):
+    uid: str
+    calendar_id: str
+    title: str
+    start: str
+    end: str
+    all_day: bool = False
+    timezone: str | None = None
+    description: str | None = None
+    location: str | None = None
+    rrule: str | None = None
+    is_recurring: bool = False
+    occurrence_start: str | None = None
+    is_exception: bool = False
+    color_hex: str | None = None
+    icon: str | None = None
+    notes_md: str | None = None
+    linked_tasks: list[LinkedTaskSummary] = Field(default_factory=list)
+    completion_state: CompletionState = "none"
+    linked_done_count: int = 0
+    linked_total_count: int = 0
+
+
+class EventCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+    start_datetime: str
+    end_datetime: str
+    calendar_id: str | None = None
+    all_day: bool = False
+    rrule: str | None = None
+    timezone: str | None = None
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    description: str | None = None
+    location: str | None = None
+    icon: str | None = None
+    notes_md: str | None = None
+
+
+class EventUpdate(BaseModel):
+    calendar_id: str | None = None
+    scope: RecurrenceScope = "all"
+    occurrence_start: str | None = None
+    title: str | None = None
+    start_datetime: str | None = None
+    end_datetime: str | None = None
+    all_day: bool | None = None
+    rrule: str | None = None
+    timezone: str | None = None
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    description: str | None = None
+    location: str | None = None
+    icon: str | None = None
+    notes_md: str | None = None
+
+
+class ProjectOut(BaseModel):
+    id: int
+    title: str
+    hex_color: str | None = None
+    description: str | None = None
+
+
+class TaskOut(BaseModel):
+    id: int
+    title: str
+    description: str | None = None
+    done: bool = False
+    project_id: int
+    priority: int = 0
+    due_date: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    linked_events: list[LinkedEventSummary] = Field(default_factory=list)
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+    project_id: int | None = None
+    description: str | None = None
+    due_date: str | None = None
+    priority: int | None = Field(default=None, ge=0, le=5)
+    labels: list[str] | None = None
+
+
+class TaskUpdate(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    due_date: str | None = None
+    priority: int | None = Field(default=None, ge=0, le=5)
+    done: bool | None = None
+    project_id: int | None = None
+
+
+class LinkCreate(BaseModel):
+    task_id: int
+    event_uid: str
+    calendar_id: str | None = None
+    link_type: LinkType = "time_block"
+
+
+class ScheduleTaskRequest(BaseModel):
+    task_id: int
+    start_datetime: str
+    duration_minutes: int = Field(default=60, ge=5, le=1440)
+    calendar_id: str | None = None
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class FreeSlot(BaseModel):
+    start: str
+    end: str
+    duration_minutes: int
+
+
+class SettingsPayload(BaseModel):
+    theme: Literal["dark", "light"] | None = None
+    timezone: str | None = None
+    clock_format: Literal["12h", "24h"] | None = None
+    week_start: Literal[0, 1] | None = None
+    hidden_calendars: list[str] | None = None

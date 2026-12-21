@@ -31,6 +31,7 @@ All facts below were verified directly against Docker Hub images, PyPI, npm, and
 - **Env Quirk:** `VIKUNJA_SERVICE_JWTSECRET` is deprecated in v2.9.1 in favor of `VIKUNJA_SERVICE_SECRET` (compose maps `.env`'s `VIKUNJA_SERVICE_JWTSECRET` into `VIKUNJA_SERVICE_SECRET`).
 - **REST API v1 Quirks:**
   - Vikunja API v1 uses **`PUT`** to *create* resources (`PUT /api/v1/tokens`, `PUT /api/v1/projects`, `PUT /api/v1/projects/{id}/tasks`) and **`POST`** to *update* them (`POST /api/v1/tasks/{id}`).
+  - In Vikunja v2.9.1, list tasks with **`GET /api/v1/tasks`** (not `/api/v1/tasks/all`, which returns `400 Bad Request`).
   - Health / version endpoint: `GET /api/v1/info` returns HTTP `200` with JSON metadata.
   - Auth login for bootstrap: `POST /api/v1/login` (`{"username", "password"}`) returns JWT; registration endpoint `POST /api/v1/register` (disabled via `VIKUNJA_SERVICE_ENABLEREGISTRATION=false` after bootstrap).
   - API tokens: Created via `PUT /api/v1/tokens` with explicit `permissions` dict; passed as `Authorization: Bearer <token>`.
