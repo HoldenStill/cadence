@@ -1,6 +1,5 @@
 # Ready-to-paste Docker Compose file for TrueNAS SCALE (Install via YAML / Dockge).
 # No git clone or local build required — pulls the pre-built image from GHCR.
-# Replace <GITHUB_OWNER>/<REPO> below with your lowercase GitHub repo path.
 
 services:
   radicale:
@@ -53,7 +52,7 @@ services:
       start_period: 10s
 
   cadence-app:
-    image: ghcr.io/<GITHUB_OWNER>/<REPO>:latest
+    image: ghcr.io/holdenstill/cadence:latest
     container_name: cadence-app
     restart: unless-stopped
     mem_limit: 256m

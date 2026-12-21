@@ -13,10 +13,10 @@ Includes instructions for **both**:
 
 ## Step 0 — Push to GitHub to Publish the GHCR Image
 
-Once you push this repo to GitHub (e.g. `https://github.com/<owner>/<repo>`), the workflow at `.github/workflows/docker-publish.yml` automatically builds `backend/Dockerfile` (`linux/amd64`) and pushes:
+Once pushed to `https://github.com/HoldenStill/cadence`, the workflow at `.github/workflows/docker-publish.yml` automatically builds `backend/Dockerfile` (`linux/amd64`) and pushes:
 
 ```text
-ghcr.io/<owner>/<repo>:latest
+ghcr.io/holdenstill/cadence:latest
 ```
 
 - Check the **Actions** tab on GitHub to confirm the first build succeeded.
@@ -182,7 +182,7 @@ Because TrueNAS's **Custom App** form defines one primary container per app, cre
 | UI Form Field | Value |
 | :--- | :--- |
 | **Application Name** | `cadence-app` |
-| **Image Repository** | `ghcr.io/<owner>/<repo>` |
+| **Image Repository** | `ghcr.io/holdenstill/cadence` |
 | **Image Tag** | `latest` |
 | **Environment Variables** | `TZ=America/Chicago`<br>`CADENCE_TIMEZONE=America/Chicago`<br>`CADENCE_CLOCK_FORMAT=12h`<br>`CADENCE_WEEK_START=0`<br>`CADENCE_UI_PASSWORD=<generated>`<br>`CADENCE_SESSION_SECRET=<generated>`<br>`CADENCE_COOKIE_SECURE=false` *(flip to `true` after HTTPS)*<br>`CADENCE_AUTH_BYPASS=false`<br>`CADENCE_MCP_TOKEN=<generated>`<br>`RADICALE_URL=http://<radicale-host>:5232`<br>`RADICALE_USER=primary`<br>`RADICALE_PASSWORD=<PRIMARY_PW>`<br>`RADICALE_SHARED_CALENDAR=shared`<br>`VIKUNJA_URL=http://<vikunja-host>:3456/api/v1`<br>`VIKUNJA_API_TOKEN=<from-step-3>`<br>`CADENCE_DB_PATH=/data/cadence.db` |
 | **Port Forwarding** | Container `8000` → Host `8000` (TCP) |
