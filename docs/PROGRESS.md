@@ -4,8 +4,8 @@
 | :--- | :--- | :--- | :--- |
 | **M0 — Repo Setup & Verified Research** | VERIFIED | `af42264` | Git initialized on `main`, `.gitignore`, `.env.example`, all 5 `docs/*.md` populated with live-verified image digests, ports, PyPI & npm versions. |
 | **M1 — Infrastructure & Upstream Backends** | VERIFIED | `01e35c3` | Radicale 3.9.3.1 + Vikunja 2.9.1 healthy; native Vikunja healthcheck; Radicale 3.9.x `R/W/r/w` rights verified; `scripts/smoke_infra.py` passed 100% (401, RW, partner 403, Vikunja info/SQLite/task CRUD). |
-| **M2 — FastAPI BFF, Adapters & SQLite Overlay** | VERIFIED | (pending commit) | `ruff check` + `ruff format --check` clean; 9/9 `pytest` passed against live Radicale & Vikunja (DST spring-forward/fall-back, `EXDATE`, `all`/`single`/`following`, `COLOR` `.ics` mirror, `CTag` cache hit & OOB invalidation, atomic `schedule_task`, symmetric completion, OOB orphan cleanup, 401/200 auth). |
-| **M3 — Streamable HTTP MCP Server (`/mcp`)** | TODO | — | FastMCP stateless 12 tools, Bearer auth, live MCP E2E tests. |
+| **M2 — FastAPI BFF, Adapters & SQLite Overlay** | VERIFIED | `5f06129` | `ruff check` + `ruff format --check` clean; 9/9 `pytest` passed against live Radicale & Vikunja (DST spring-forward/fall-back, `EXDATE`, `all`/`single`/`following`, `COLOR` `.ics` mirror, `CTag` cache hit & OOB invalidation, atomic `schedule_task`, symmetric completion, OOB orphan cleanup, 401/200 auth). |
+| **M3 — Streamable HTTP MCP Server (`/mcp`)** | VERIFIED | (pending commit) | FastMCP stateless Streamable HTTP mounted at `/mcp` with 12 typed tools; Bearer auth enforced even with `CADENCE_AUTH_BYPASS=true` (401); `tools/list` schema check + full E2E agent sequence passed 2/2. |
 | **M4 — Unified React/Vite Frontend & E2E Tests** | TODO | — | FullCalendar MIT dark/light UI, drag-drop, shortcuts, `/browser` E2E verification. |
 | **M5 — Production Packaging, Hardening & Docs** | TODO | — | Multi-stage Dockerfile, 3-container compose, full suite re-run, `docker stats`, `README.md`. |
 
