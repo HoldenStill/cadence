@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d2633" />
+      <stop offset="100%" stop-color="#0f141b" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6fa0ff" />
+      <stop offset="100%" stop-color="#4878e0" />
+    </linearGradient>
+  </defs>
+  <!-- Rounded app tile -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="#334155" stroke-width="2" />
+  <!-- Calendar body -->
+  <rect x="12" y="16" width="40" height="36" rx="8" fill="#161d26" stroke="#475569" stroke-width="2" />
+  <!-- Top accent header band -->
+  <path d="M12 24a8 8 0 0 1 8-8h24a8 8 0 0 1 8 8v3H12z" fill="url(#accent)" />
+  <!-- Binding pins -->
+  <rect x="22" y="10" width="4.5" height="10" rx="2.25" fill="#e6edf3" />
+  <rect x="37.5" y="10" width="4.5" height="10" rx="2.25" fill="#e6edf3" />
+  <!-- Rhythmic cadence / time-block bars -->
+  <rect x="18.5" y="33" width="11" height="4.5" rx="2.25" fill="#5b8def" />
+  <rect x="33" y="33" width="12.5" height="4.5" rx="2.25" fill="#334155" />
+  <rect x="18.5" y="41" width="19" height="4.5" rx="2.25" fill="#3fb950" />
+  <circle cx="42.5" cy="43.25" r="2.75" fill="#5b8def" />
+</svg>
