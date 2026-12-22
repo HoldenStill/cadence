@@ -1,0 +1,430 @@
+/* ============================================================================
+ * Cadence — "Refined Desk" Visual Design Layer (Revertible)
+ *
+ * Layered tonal surfaces, quiet hairlines, soft depth, calm Things 3 /
+ * Notion Calendar warmth. Built strictly on semantic CSS custom properties
+ * so every theme preset (Slate, Forest, Sand, Nord, Espresso, Rosewood)
+ * and both Light/Dark modes stay cohesive.
+ * ============================================================================ */
+
+:root {
+  --rd-hairline: color-mix(in srgb, var(--border-subtle) 68%, transparent);
+  --rd-hairline-strong: color-mix(in srgb, var(--border-strong) 72%, transparent);
+  --rd-card-bg: color-mix(in srgb, var(--bg-elevated) 54%, var(--bg-surface));
+  --rd-pill-bg: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  --rd-surface-glass: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  --rd-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.14);
+  --rd-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.22);
+  --rd-shadow-float: 0 14px 38px rgba(0, 0, 0, 0.34);
+}
+
+:root[data-theme="light"] {
+  --rd-hairline: color-mix(in srgb, var(--border-subtle) 82%, transparent);
+  --rd-card-bg: #ffffff;
+  --rd-pill-bg: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  --rd-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --rd-shadow-card-hover: 0 6px 16px rgba(15, 23, 42, 0.08);
+  --rd-shadow-float: 0 16px 40px rgba(15, 23, 42, 0.12);
+}
+
+/* Top Chrome & Navigation Rail */
+.topbar {
+  height: 54px;
+  padding: 0 16px;
+  background: var(--rd-surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--rd-hairline);
+}
+
+.brand-mark {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3.5px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 18%, transparent);
+}
+
+.current-range-title {
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.app-rail {
+  width: 60px;
+  background: color-mix(in srgb, var(--bg-surface) 92%, var(--bg-canvas));
+  border-right: 1px solid var(--rd-hairline);
+  padding: 12px 7px;
+  gap: 8px;
+}
+
+.rail-btn {
+  width: 46px;
+  padding: 8px 4px;
+  border-radius: 10px;
+}
+
+.rail-active-pill {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--accent-primary) 13%, transparent);
+}
+
+/* Buttons, Inputs, Segmented Controls */
+.btn {
+  height: 31px;
+  border-radius: 8px;
+  border: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  font-weight: 520;
+}
+
+.btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--rd-hairline-strong);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+.btn-ghost:hover {
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+}
+
+.btn-primary {
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.btn-primary:hover {
+  border-color: transparent;
+}
+
+.segmented {
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-input) 88%, transparent);
+}
+
+.segmented button {
+  height: 25px;
+  border-radius: 6px;
+  padding: 0 11px;
+}
+
+.segmented-pill {
+  border-radius: 6px;
+  box-shadow: var(--rd-shadow-card);
+}
+
+.input,
+.select-compact,
+.textarea {
+  border-radius: 8px;
+  border: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-input) 92%, transparent);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.input:hover,
+.select-compact:hover,
+.textarea:hover {
+  border-color: var(--rd-hairline-strong);
+}
+
+.input:focus-visible,
+.select-compact:focus-visible,
+.textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 20%, transparent);
+}
+
+/* Sidebars */
+.sidebar,
+.tasks-nav {
+  background: color-mix(in srgb, var(--bg-surface) 96%, var(--bg-canvas));
+  border-right: 1px solid var(--rd-hairline);
+}
+
+.sidebar-section {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--rd-hairline);
+}
+
+.sidebar-header {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10.5px;
+  font-weight: 650;
+  margin-bottom: 10px;
+}
+
+.nav-row,
+.calendar-row {
+  padding: 6.5px 9px;
+  border-radius: 8px;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+/* Task Cards & Full Tasks Suite — Quiet Tonal Surfaces */
+.task-card {
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--rd-card-bg);
+  box-shadow: var(--rd-shadow-card);
+  transition: box-shadow 150ms var(--ease-out), background-color 140ms ease, border-color 140ms ease;
+}
+
+.task-card:hover {
+  border-color: var(--rd-hairline-strong);
+  box-shadow: var(--rd-shadow-card-hover);
+}
+
+.tasks-toolbar {
+  padding: 16px 24px 12px;
+  border-bottom: 1px solid var(--rd-hairline);
+}
+
+.tasks-quick-bar {
+  margin: 14px 24px 8px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--rd-hairline);
+  background: var(--rd-card-bg);
+  box-shadow: var(--rd-shadow-card);
+}
+
+.tasks-quick-bar:focus-within {
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.tasks-list-scroll {
+  padding: 8px 24px 28px;
+  gap: 16px;
+}
+
+.task-row {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--rd-card-bg);
+  box-shadow: var(--rd-shadow-card);
+  transition: background-color 140ms ease, box-shadow 150ms var(--ease-out), border-color 140ms ease;
+}
+
+.task-row:hover {
+  border-color: var(--rd-hairline);
+  box-shadow: var(--rd-shadow-card-hover);
+}
+
+.task-check {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--border-strong) 88%, transparent);
+  transition: background-color 130ms ease, border-color 130ms ease, transform 120ms var(--ease-out);
+}
+
+.task-check:hover {
+  border-color: var(--accent-primary);
+}
+
+/* Soft tinted metadata chips instead of bordered rectangles */
+.chip {
+  padding: 2px 8px;
+  border: none;
+  background: var(--rd-pill-bg);
+  font-weight: 500;
+}
+
+.chip-btn {
+  padding: 2.5px 9px;
+  border-color: var(--rd-hairline);
+}
+
+.due-pill {
+  border: none;
+  background: var(--rd-pill-bg);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-weight: 500;
+}
+
+.due-pill.overdue {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+.search-wrap {
+  border-radius: 8px;
+  border: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-input) 88%, transparent);
+}
+
+/* Kanban Columns — Calm Tonal Wells */
+.kanban-board {
+  padding: 12px 24px 24px;
+  gap: 14px;
+}
+
+.kanban-col {
+  width: 282px;
+  border-radius: 12px;
+  border: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-surface) 80%, var(--bg-canvas));
+}
+
+.kanban-col-header {
+  border-bottom: 1px solid var(--rd-hairline);
+  padding: 11px 14px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.kanban-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--rd-card-bg);
+  box-shadow: var(--rd-shadow-card);
+  transition: box-shadow 150ms var(--ease-out), border-color 140ms ease;
+}
+
+.kanban-card:hover {
+  border-color: var(--rd-hairline-strong);
+  box-shadow: var(--rd-shadow-card-hover);
+}
+
+/* Calendar Grid & Event Blocks */
+.calendar-pane .fc {
+  --fc-border-color: var(--rd-hairline);
+}
+
+.calendar-pane .fc .fc-event {
+  border-radius: 7px;
+  padding: 3px 6px;
+  border-left-width: 3.5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.calendar-pane .fc .fc-col-header-cell-cushion {
+  padding: 10px 4px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.calendar-pane .fc .fc-timegrid-now-indicator-arrow {
+  border-radius: 999px;
+}
+
+.calendar-pane .fc .fc-timegrid-now-indicator-line {
+  border-top-width: 2px;
+}
+
+/* Docked Inspector Pane */
+.inspector-drawer {
+  width: 356px;
+  background: color-mix(in srgb, var(--bg-surface) 97%, var(--bg-canvas));
+  border-left: 1px solid var(--rd-hairline);
+}
+
+.drawer-header {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--rd-hairline);
+}
+
+.drawer-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.drawer-body {
+  padding: 18px;
+  gap: 15px;
+}
+
+.drawer-footer {
+  padding: 13px 18px;
+  border-top: 1px solid var(--rd-hairline);
+  background: color-mix(in srgb, var(--bg-surface) 90%, var(--bg-canvas));
+}
+
+/* Modals, Context Menus, Toast */
+.modal {
+  border-radius: 14px;
+  border: 1px solid var(--rd-hairline-strong);
+  box-shadow: var(--rd-shadow-float);
+}
+
+.modal-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rd-hairline);
+  font-size: 15px;
+  letter-spacing: -0.015em;
+}
+
+.modal-body {
+  padding: 18px 20px;
+}
+
+.modal-footer {
+  padding: 13px 20px;
+  border-top: 1px solid var(--rd-hairline);
+}
+
+.preset-card {
+  border-radius: 10px;
+  border: 1px solid var(--rd-hairline);
+  padding: 9px;
+}
+
+.context-menu {
+  border-radius: 11px;
+  border: 1px solid var(--rd-hairline-strong);
+  background: var(--rd-surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--rd-shadow-float);
+  padding: 6px;
+}
+
+.context-menu-item {
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+
+.toast {
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: var(--rd-surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--rd-hairline-strong);
+  box-shadow: var(--rd-shadow-float);
+  font-weight: 520;
+}
+
+.subtask-row {
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--bg-input) 78%, transparent);
+}
+
+.login-card {
+  border-radius: 14px;
+  border: 1px solid var(--rd-hairline);
+  box-shadow: var(--rd-shadow-float);
+}

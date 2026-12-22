@@ -5,6 +5,7 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import "./styles/tokens.css";
+import "./styles/refined-desk.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(
