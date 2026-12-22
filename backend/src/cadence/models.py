@@ -94,6 +94,7 @@ class EventCreate(BaseModel):
 
 class EventUpdate(BaseModel):
     calendar_id: str | None = None
+    target_calendar_id: str | None = None
     scope: RecurrenceScope = "all"
     occurrence_start: str | None = None
     title: str | None = None

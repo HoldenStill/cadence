@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Draggable } from "@fullcalendar/interaction";
-import { Check, Clock, Link2, Plus, Star } from "lucide-react";
+import { Check, Clock, Link2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
 import { formatEstimate, minutesToDuration } from "../utils/rrule";
@@ -11,6 +11,8 @@ interface TaskSidebarProps {
   hiddenCalendars: string[];
   onToggleCalendar: (id: string) => void;
   onCreateCalendar: (name: string, colorHex: string) => Promise<void>;
+  onUpdateCalendar: (id: string, name: string, colorHex: string) => Promise<void>;
+  onDeleteCalendar: (id: string) => Promise<void>;
   projects: ProjectInfo[];
   selectedProjectId: number | null;
   onSelectProject: (id: number | null) => void;
@@ -28,6 +30,8 @@ export function TaskSidebar({
   hiddenCalendars,
   onToggleCalendar,
   onCreateCalendar,
+  onUpdateCalendar,
+  onDeleteCalendar,
   projects,
   selectedProjectId,
   onSelectProject,
@@ -42,6 +46,10 @@ export function TaskSidebar({
   const [addingCal, setAddingCal] = useState(false);
   const [newCalName, setNewCalName] = useState("");
   const [newCalColor, setNewCalColor] = useState<string>(EVENT_PALETTE[0].hex);
+  const [editingCal, setEditingCal] = useState<CalendarInfo | null>(null);
+  const [editCalName, setEditCalName] = useState("");
+  const [editCalColor, setEditCalColor] = useState<string>(EVENT_PALETTE[0].hex);
+  const [confirmDeleteCal, setConfirmDeleteCal] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -129,6 +137,22 @@ export function TaskSidebar({
                   {visible && <Check size={10} strokeWidth={3} />}
                 </span>
                 <span style={{ flex: 1, fontSize: 13 }}>{cal.name}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon row-hover-action"
+                  style={{ width: 22, height: 22 }}
+                  aria-label={`Edit calendar ${cal.name}`}
+                  title={`Edit ${cal.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingCal(cal);
+                    setEditCalName(cal.name);
+                    setEditCalColor(cal.color_hex || EVENT_PALETTE[0].hex);
+                    setConfirmDeleteCal(false);
+                  }}
+                >
+                  <Pencil size={12} />
+                </button>
               </div>
             );
           })}
@@ -271,6 +295,101 @@ export function TaskSidebar({
           </button>
         </form>
       </div>
+
+      {editingCal && (
+        <div className="modal-backdrop" onClick={() => setEditingCal(null)}>
+          <div
+            className="modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Edit calendar"
+          >
+            <div className="modal-header">
+              <span>Edit calendar</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setEditingCal(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editCalName.trim()) return;
+                await onUpdateCalendar(editingCal.id, editCalName.trim(), editCalColor);
+                setEditingCal(null);
+              }}
+            >
+              <div className="modal-body">
+                <label className="field">
+                  <span className="field-label">Calendar name</span>
+                  <input
+                    type="text"
+                    className="input input-full"
+                    value={editCalName}
+                    onChange={(e) => setEditCalName(e.target.value)}
+                    autoFocus
+                    required
+                  />
+                </label>
+                <div className="field">
+                  <span className="field-label">Color</span>
+                  <div className="swatch-grid">
+                    {EVENT_PALETTE.map((c) => (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        aria-label={c.name}
+                        className={`swatch-btn ${editCalColor.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
+                        style={{ background: c.hex }}
+                        onClick={() => setEditCalColor(c.hex)}
+                      />
+                    ))}
+                  </div>
+                </div>
+                {confirmDeleteCal && (
+                  <div className="preview-box" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+                    Delete <strong>{editingCal.name}</strong> and all of its events permanently? Linked tasks will remain open in Vikunja, and share feeds will automatically drop this calendar.
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer" style={{ justifyContent: "space-between" }}>
+                {confirmDeleteCal ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={async () => {
+                      await onDeleteCalendar(editingCal.id);
+                      setEditingCal(null);
+                    }}
+                  >
+                    <Trash2 size={14} /> Confirm delete
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => setConfirmDeleteCal(true)}
+                  >
+                    <Trash2 size={14} /> Delete
+                  </button>
+                )}
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="btn" onClick={() => setEditingCal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Save changes
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

@@ -217,6 +217,38 @@ class OverlayDB:
             )
             return cur.rowcount
 
+    def delete_links_for_calendar(self, calendar_id: str) -> int:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM task_event_links WHERE calendar_id = ?",
+                (calendar_id,),
+            )
+            return cur.rowcount
+
+    def update_links_calendar(self, event_uid: str, new_calendar_id: str) -> int:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "UPDATE task_event_links SET calendar_id = ? WHERE radicale_event_uid = ?",
+                (new_calendar_id, event_uid),
+            )
+            return cur.rowcount
+
+    def remove_calendar_from_share_feeds(self, calendar_id: str) -> int:
+        updated = 0
+        with self.connection() as conn:
+            rows = conn.execute("SELECT id, calendars_json FROM share_feeds").fetchall()
+            for r in rows:
+                cals = json.loads(r["calendars_json"] or "[]")
+                filtered = [c for c in cals if c.get("calendar_id") != calendar_id]
+                if len(filtered) != len(cals):
+                    conn.execute(
+                        "UPDATE share_feeds SET calendars_json = ?, "
+                        "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+                        (json.dumps(filtered), r["id"]),
+                    )
+                    updated += 1
+        return updated
+
     def delete_links_for_task(self, task_id: int) -> int:
         with self.connection() as conn:
             conn.execute("DELETE FROM task_metadata WHERE vikunja_task_id = ?", (task_id,))

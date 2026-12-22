@@ -851,7 +851,8 @@ textarea:focus-visible {
   opacity: 0;
 }
 
-.nav-row:hover .row-hover-action {
+.nav-row:hover .row-hover-action,
+.calendar-row:hover .row-hover-action {
   opacity: 0.75;
 }
 

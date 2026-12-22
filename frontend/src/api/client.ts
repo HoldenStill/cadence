@@ -63,6 +63,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, color_hex }),
     }),
+  updateCalendar: (id: string, payload: { name?: string; color_hex?: string }) =>
+    req<CalendarInfo>(`/api/calendars/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteCalendar: (id: string) =>
+    req<{ deleted: boolean; calendar_id: string }>(`/api/calendars/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   listEvents: (start: string, end: string, calendarIds?: string[]) => {
     const params = new URLSearchParams({ start, end });

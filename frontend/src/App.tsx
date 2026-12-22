@@ -240,6 +240,20 @@ export function App() {
     notify(`Created calendar "${created.name}"`);
   }
 
+  async function handleUpdateCalendar(id: string, name: string, colorHex: string) {
+    const updated = await api.updateCalendar(id, { name, color_hex: colorHex });
+    setCalendars((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    await refreshEvents();
+    notify(`Updated calendar "${updated.name}"`);
+  }
+
+  async function handleDeleteCalendar(id: string) {
+    await api.deleteCalendar(id);
+    setCalendars((prev) => prev.filter((c) => c.id !== id));
+    await Promise.all([refreshEvents(), refreshTasks()]);
+    notify("Calendar deleted");
+  }
+
   async function handleQuickAddTask(title: string) {
     await api.createTask({ title, project_id: selectedProjectId });
     await refreshTasks();
@@ -434,6 +448,8 @@ export function App() {
               hiddenCalendars={settings.hidden_calendars}
               onToggleCalendar={(id) => void handleToggleCalendar(id)}
               onCreateCalendar={handleCreateCalendar}
+              onUpdateCalendar={handleUpdateCalendar}
+              onDeleteCalendar={handleDeleteCalendar}
               projects={projects}
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}

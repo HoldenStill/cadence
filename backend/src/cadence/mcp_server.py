@@ -51,6 +51,33 @@ def build_mcp_server(
         return await caldav.list_calendars()
 
     @mcp.tool()
+    async def create_calendar(
+        name: str,
+        color_hex: str = "#5B8DEF",
+        slug: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new color-coded Radicale calendar."""
+        return await caldav.create_calendar(name=name, color_hex=color_hex, slug=slug)
+
+    @mcp.tool()
+    async def update_calendar(
+        calendar_id: str,
+        name: str | None = None,
+        color_hex: str | None = None,
+    ) -> dict[str, Any]:
+        """Rename a Radicale calendar or change its color_hex."""
+        return await caldav.update_calendar(
+            calendar_id=calendar_id,
+            name=name,
+            color_hex=color_hex,
+        )
+
+    @mcp.tool()
+    async def delete_calendar(calendar_id: str) -> dict[str, Any]:
+        """Delete a Radicale calendar and clean up overlay links and share-feed entries."""
+        return await sync.delete_calendar_with_cleanup(calendar_id)
+
+    @mcp.tool()
     async def create_event(
         title: str,
         start_datetime: str,
@@ -62,8 +89,10 @@ def build_mcp_server(
         color_hex: str | None = None,
         description: str | None = None,
         location: str | None = None,
+        icon: str | None = None,
+        notes_md: str | None = None,
     ) -> dict[str, Any]:
-        """Create a CalDAV event. Supports optional RFC 5545 RRULE, timezone, and hex color."""
+        """Create a CalDAV event with optional RRULE, timezone, color_hex, icon, and notes_md."""
         return await sync.create_event_with_metadata(
             title=title,
             start_datetime=start_datetime,
@@ -75,35 +104,47 @@ def build_mcp_server(
             color_hex=color_hex,
             description=description,
             location=location,
+            icon=icon,
+            notes_md=notes_md,
         )
 
     @mcp.tool()
     async def update_event(
         event_uid: str,
         calendar_id: str | None = None,
+        target_calendar_id: str | None = None,
         scope: Literal["all", "single", "following"] = "all",
         occurrence_start: str | None = None,
         title: str | None = None,
         start_datetime: str | None = None,
         end_datetime: str | None = None,
+        all_day: bool | None = None,
         rrule: str | None = None,
+        timezone: str | None = None,
         color_hex: str | None = None,
         description: str | None = None,
         location: str | None = None,
+        icon: str | None = None,
+        notes_md: str | None = None,
     ) -> dict[str, Any]:
-        """Update an event or recurring series ('all', 'single', or 'following' scope)."""
+        """Update event details, color/icon/notes, recurrence, or move to target_calendar_id."""
         return await sync.update_event_with_metadata(
             uid=event_uid,
             calendar_id=calendar_id,
+            target_calendar_id=target_calendar_id,
             scope=scope,
             occurrence_start=occurrence_start,
             title=title,
             start_datetime=start_datetime,
             end_datetime=end_datetime,
+            all_day=all_day,
             rrule=rrule,
+            timezone=timezone,
             color_hex=color_hex,
             description=description,
             location=location,
+            icon=icon,
+            notes_md=notes_md,
         )
 
     @mcp.tool()
@@ -156,23 +197,77 @@ def build_mcp_server(
         return {"tasks": tasks, "projects": projects}
 
     @mcp.tool()
+    async def list_projects(include_archived: bool = False) -> list[dict[str, Any]]:
+        """List Vikunja projects with id, title, hex_color, and kanban_view_id."""
+        return await vikunja.list_projects(include_archived=include_archived)
+
+    @mcp.tool()
+    async def create_project(
+        title: str,
+        hex_color: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new Vikunja project."""
+        return await vikunja.create_project(
+            title=title,
+            hex_color=hex_color,
+            description=description,
+        )
+
+    @mcp.tool()
+    async def list_labels() -> list[dict[str, Any]]:
+        """List all Vikunja labels with id, title, and hex_color."""
+        return await vikunja.list_labels()
+
+    @mcp.tool()
+    async def manage_task_label(
+        task_id: int,
+        label_name: str,
+        action: Literal["attach", "detach"] = "attach",
+        hex_color: str = "#5B8DEF",
+    ) -> dict[str, Any]:
+        """Attach or detach a label on a Vikunja task (creates the label if missing on attach)."""
+        existing = await vikunja.list_labels()
+        match = next((lbl for lbl in existing if lbl["title"].lower() == label_name.lower()), None)
+        if action == "attach":
+            if match is None:
+                match = await vikunja.create_label(title=label_name, hex_color=hex_color)
+            await vikunja.attach_label(task_id, match["id"])
+            return {"action": "attached", "task_id": task_id, "label": match}
+        if match is None:
+            return {"action": "not_found", "task_id": task_id, "label_name": label_name}
+        await vikunja.detach_label(task_id, match["id"])
+        return {"action": "detached", "task_id": task_id, "label": match}
+
+    @mcp.tool()
     async def create_task(
         title: str,
         project_id: int | None = None,
         description: str | None = None,
         due_date: str | None = None,
         priority: int | None = None,
+        is_favorite: bool | None = None,
+        repeat_after: int | None = None,
+        repeat_mode: int | None = None,
+        estimate_minutes: int | None = None,
         labels: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Create a task in Vikunja (defaults to Inbox project if project_id is omitted)."""
-        return await vikunja.create_task(
+        """Create a Vikunja task with optional priority, favorite, repeat, estimate, and labels."""
+        created = await vikunja.create_task(
             title=title,
             project_id=project_id,
             description=description,
             due_date=due_date,
             priority=priority,
+            is_favorite=is_favorite,
+            repeat_after=repeat_after,
+            repeat_mode=repeat_mode,
             labels=labels,
         )
+        if estimate_minutes is not None:
+            db.upsert_task_metadata(created["id"], estimate_minutes=estimate_minutes)
+            created["estimate_minutes"] = estimate_minutes
+        return created
 
     @mcp.tool()
     async def update_task(
@@ -183,9 +278,15 @@ def build_mcp_server(
         priority: int | None = None,
         done: bool | None = None,
         project_id: int | None = None,
+        is_favorite: bool | None = None,
+        repeat_after: int | None = None,
+        repeat_mode: int | None = None,
+        estimate_minutes: int | None = None,
     ) -> dict[str, Any]:
-        """Update fields on an existing Vikunja task."""
-        return await vikunja.update_task(
+        """Update fields on an existing Vikunja task (including favorite, repeat, and estimate)."""
+        if estimate_minutes is not None:
+            db.upsert_task_metadata(task_id, estimate_minutes=estimate_minutes or None)
+        updated = await vikunja.update_task(
             task_id,
             title=title,
             description=description,
@@ -193,6 +294,28 @@ def build_mcp_server(
             priority=priority,
             done=done,
             project_id=project_id,
+            is_favorite=is_favorite,
+            repeat_after=repeat_after,
+            repeat_mode=repeat_mode,
+        )
+        if estimate_minutes is not None:
+            updated["estimate_minutes"] = estimate_minutes or None
+        return updated
+
+    @mcp.tool()
+    async def create_subtask(parent_task_id: int, title: str) -> dict[str, Any]:
+        """Add a native Vikunja subtask under an existing parent task."""
+        return await vikunja.create_subtask(parent_task_id=parent_task_id, title=title)
+
+    @mcp.tool()
+    async def delete_task(
+        task_id: int,
+        delete_linked_events: bool = False,
+    ) -> dict[str, Any]:
+        """Delete a Vikunja task; optionally delete its linked calendar events (default false)."""
+        return await sync.delete_task_with_links(
+            task_id=task_id,
+            delete_linked_events=delete_linked_events,
         )
 
     @mcp.tool()
@@ -234,5 +357,10 @@ def build_mcp_server(
             calendar_id=cal_id,
             link_type=link_type,
         )
+
+    @mcp.tool()
+    async def unlink_task_from_event(link_id: int) -> dict[str, Any]:
+        """Remove a task-event link by link_id."""
+        return {"deleted": db.delete_link(link_id), "link_id": link_id}
 
     return mcp

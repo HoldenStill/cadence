@@ -265,11 +265,32 @@ class SyncService:
             "linked_total_count": 0,
         }
 
+    async def delete_calendar_with_cleanup(self, calendar_id: str) -> dict[str, Any]:
+        deleted = await self.caldav.delete_calendar(calendar_id)
+        if not deleted:
+            return {"calendar_id": calendar_id, "deleted": False}
+        links_removed = self.db.delete_links_for_calendar(calendar_id)
+        shares_updated = self.db.remove_calendar_from_share_feeds(calendar_id)
+        settings = self.db.get_all_settings()
+        hidden = settings.get("hidden_calendars", [])
+        if calendar_id in hidden:
+            self.db.set_settings(
+                {"hidden_calendars": [cid for cid in hidden if cid != calendar_id]}
+            )
+        await self.cleanup_orphans()
+        return {
+            "calendar_id": calendar_id,
+            "deleted": True,
+            "links_removed": links_removed,
+            "share_feeds_updated": shares_updated,
+        }
+
     async def update_event_with_metadata(
         self,
         *,
         uid: str,
         calendar_id: str | None = None,
+        target_calendar_id: str | None = None,
         scope: str = "all",
         occurrence_start: str | None = None,
         title: str | None = None,
@@ -287,6 +308,7 @@ class SyncService:
         res = await self.caldav.update_event(
             uid=uid,
             calendar_id=calendar_id,
+            target_calendar_id=target_calendar_id,
             scope=scope,
             occurrence_start=occurrence_start,
             title=title,
@@ -300,6 +322,8 @@ class SyncService:
             location=location,
         )
         target_uid = res["uid"]
+        if target_calendar_id and res.get("calendar_id") == target_calendar_id:
+            self.db.update_links_calendar(target_uid, target_calendar_id)
         if any(x is not None for x in (color_hex, icon, notes_md)):
             self.db.upsert_event_metadata(
                 target_uid,

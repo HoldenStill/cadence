@@ -268,6 +268,20 @@ class CalDAVClient:
     ) -> dict[str, Any]:
         return await asyncio.to_thread(self._update_calendar_sync, calendar_id, name, color_hex)
 
+    def _delete_calendar_sync(self, calendar_id: str) -> bool:
+        cal_url = self._calendar_url_for_id(calendar_id)
+        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
+            resp = client.delete(cal_url)
+            if resp.status_code == 404:
+                return False
+            if resp.status_code not in (200, 204):
+                resp.raise_for_status()
+        self.db.delete_cache_entry(cal_url)
+        return True
+
+    async def delete_calendar(self, calendar_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_calendar_sync, calendar_id)
+
     def _get_cached_events_map_sync(self, cal_info: dict[str, Any]) -> dict[str, str]:
         cal_url = cal_info["url"]
         live_ctag = self._fetch_ctag_sync(cal_url)
@@ -409,6 +423,7 @@ class CalDAVClient:
         *,
         uid: str,
         calendar_id: str | None = None,
+        target_calendar_id: str | None = None,
         scope: str = "all",
         occurrence_start: str | None = None,
         title: str | None = None,
@@ -441,21 +456,29 @@ class CalDAVClient:
             color_hex=color_hex,
         )
 
+        dest_cal_id = target_calendar_id or found_cal_id
+        moving = bool(target_calendar_id and target_calendar_id != found_cal_id and scope == "all")
+
         if updated_ics == "":
             # Split at the very first occurrence: replace master with new series
+            await asyncio.to_thread(self._delete_ics_sync, found_cal_id, uid)
+        elif moving:
+            await asyncio.to_thread(self._put_ics_sync, dest_cal_id, uid, updated_ics)
             await asyncio.to_thread(self._delete_ics_sync, found_cal_id, uid)
         else:
             await asyncio.to_thread(self._put_ics_sync, found_cal_id, uid, updated_ics)
 
         result_uid = uid
+        result_cal_id = dest_cal_id if moving else found_cal_id
         if new_uid and new_ics:
-            await asyncio.to_thread(self._put_ics_sync, found_cal_id, new_uid, new_ics)
+            await asyncio.to_thread(self._put_ics_sync, dest_cal_id, new_uid, new_ics)
             result_uid = new_uid
+            result_cal_id = dest_cal_id
 
         return {
             "uid": result_uid,
             "previous_uid": uid if result_uid != uid else None,
-            "calendar_id": found_cal_id,
+            "calendar_id": result_cal_id,
             "scope": scope,
         }
 

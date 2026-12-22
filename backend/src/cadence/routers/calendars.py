@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from cadence.auth import require_ui_auth
 from cadence.caldav_client import CalDAVClient
-from cadence.deps import get_caldav
+from cadence.deps import get_caldav, get_sync
 from cadence.models import CalendarCreate, CalendarInfo, CalendarUpdate
+from cadence.sync_service import SyncService
 
 router = APIRouter(
     prefix="/api/calendars",
@@ -47,3 +48,11 @@ async def update_calendar(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{calendar_id}")
+async def delete_calendar(calendar_id: str, sync: SyncService = Depends(get_sync)):
+    result = await sync.delete_calendar_with_cleanup(calendar_id)
+    if not result["deleted"]:
+        raise HTTPException(status_code=404, detail=f"Calendar '{calendar_id}' not found")
+    return result
