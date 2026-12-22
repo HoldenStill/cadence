@@ -8,6 +8,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
+import { motion } from "motion/react";
 import type { AppMode, CalendarViewMode } from "../types";
 
 interface TopBarProps {
@@ -94,33 +95,31 @@ export function TopBar({
       <div className="topbar-right">
         {mode === "calendar" && (
           <div className="segmented" role="tablist" aria-label="Calendar view">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "timeGridDay"}
-              className={view === "timeGridDay" ? "active" : ""}
-              onClick={() => onViewChange("timeGridDay")}
-            >
-              Day
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "timeGridWeek"}
-              className={view === "timeGridWeek" ? "active" : ""}
-              onClick={() => onViewChange("timeGridWeek")}
-            >
-              Week
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "dayGridMonth"}
-              className={view === "dayGridMonth" ? "active" : ""}
-              onClick={() => onViewChange("dayGridMonth")}
-            >
-              Month
-            </button>
+            {(
+              [
+                ["timeGridDay", "Day"],
+                ["timeGridWeek", "Week"],
+                ["dayGridMonth", "Month"],
+              ] as const
+            ).map(([vKey, vLabel]) => (
+              <button
+                key={vKey}
+                type="button"
+                role="tab"
+                aria-selected={view === vKey}
+                className={view === vKey ? "active segmented-animated" : "segmented-animated"}
+                onClick={() => onViewChange(vKey)}
+              >
+                {view === vKey && (
+                  <motion.span
+                    layoutId="cal-view-pill"
+                    className="segmented-pill"
+                    transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                  />
+                )}
+                <span className="segmented-text">{vLabel}</span>
+              </button>
+            ))}
           </div>
         )}
 

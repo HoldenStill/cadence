@@ -1,4 +1,5 @@
 import { CalendarDays, CheckSquare } from "lucide-react";
+import { motion } from "motion/react";
 import type { AppMode } from "../types";
 
 interface AppRailProps {
@@ -17,8 +18,17 @@ export function AppRail({ mode, openTaskCount, onChangeMode }: AppRailProps) {
         aria-label="Calendar workspace"
         title="Calendar (1)"
       >
-        <CalendarDays size={19} />
-        <span className="rail-label">Cal</span>
+        {mode === "calendar" && (
+          <motion.span
+            layoutId="rail-active-bg"
+            className="rail-active-pill"
+            transition={{ type: "spring", stiffness: 460, damping: 34 }}
+          />
+        )}
+        <span className="rail-content">
+          <CalendarDays size={19} />
+          <span className="rail-label">Cal</span>
+        </span>
       </button>
       <button
         type="button"
@@ -27,13 +37,22 @@ export function AppRail({ mode, openTaskCount, onChangeMode }: AppRailProps) {
         aria-label="Tasks workspace"
         title="Tasks (2)"
       >
-        <span style={{ position: "relative", display: "inline-flex" }}>
-          <CheckSquare size={19} />
-          {openTaskCount > 0 && (
-            <span className="rail-badge tabular">{openTaskCount > 99 ? "99+" : openTaskCount}</span>
-          )}
+        {mode === "tasks" && (
+          <motion.span
+            layoutId="rail-active-bg"
+            className="rail-active-pill"
+            transition={{ type: "spring", stiffness: 460, damping: 34 }}
+          />
+        )}
+        <span className="rail-content">
+          <span style={{ position: "relative", display: "inline-flex" }}>
+            <CheckSquare size={19} />
+            {openTaskCount > 0 && (
+              <span className="rail-badge tabular">{openTaskCount > 99 ? "99+" : openTaskCount}</span>
+            )}
+          </span>
+          <span className="rail-label">Tasks</span>
         </span>
-        <span className="rail-label">Tasks</span>
       </button>
     </nav>
   );

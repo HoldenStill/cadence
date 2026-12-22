@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type FullCalendar from "@fullcalendar/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { api } from "./api/client";
 import { AppRail } from "./components/AppRail";
 import { CalendarView } from "./components/CalendarView";
@@ -668,7 +669,15 @@ export function App() {
     notify("Event duplicated");
   }
 
+  const reducedMotionPref =
+    settings.motion_mode === "full"
+      ? "never"
+      : settings.motion_mode === "reduced"
+        ? "always"
+        : "user";
+
   return (
+    <MotionConfig reducedMotion={reducedMotionPref}>
     <div className="app-shell">
       <TopBar
         mode={mode}
@@ -723,161 +732,192 @@ export function App() {
           }}
         />
 
-        {mode === "tasks" ? (
-          <TasksView
-            tasks={allTasks}
-            projects={projects}
-            labels={labels}
-            navMode={tasksNav}
-            onChangeNavMode={setTasksNav}
-            layout={tasksLayout}
-            onChangeLayout={setTasksLayout}
-            taskViewMode={settings.task_view_mode}
-            onChangeTaskViewMode={(m) => void updateSettings({ task_view_mode: m })}
-            onRefreshAll={async () => {
-              await Promise.all([refreshTasks(), refreshEvents()]);
-            }}
-            onOptimisticTaskPatch={optimisticPatchTask}
-            onOptimisticTaskCreate={(temp) => setAllTasks((cur) => [temp, ...cur])}
-            onOptimisticTaskReplace={(tempId, real) =>
-              setAllTasks((cur) => {
-                const next = real
-                  ? cur.map((t) => (t.id === tempId ? real : t))
-                  : cur.filter((t) => t.id !== tempId);
-                saveSnapshot({ tasks: next });
-                return next;
-              })
-            }
-            onSelectTask={(task) => setDrawer({ kind: "task", task })}
-            onToggleTaskDone={handleToggleTaskDone}
-            onToggleFavorite={handleToggleFavorite}
-            onScheduleTask={handleScheduleTaskQuick}
-            onRequestDeleteTask={handleRequestDeleteTask}
-            onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
-            notify={notify}
-          />
-        ) : (
-          <>
-            <TaskSidebar
-              className={`${!sidebarOpen ? "collapsed" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
-              calendars={calendars}
-              hiddenCalendars={settings.hidden_calendars}
-              onToggleCalendar={(id) => void handleToggleCalendar(id)}
-              onCreateCalendar={handleCreateCalendar}
-              onUpdateCalendar={handleUpdateCalendar}
-              onDeleteCalendar={handleDeleteCalendar}
-              projects={projects}
-              selectedProjectId={selectedProjectId}
-              onSelectProject={setSelectedProjectId}
-              showDone={showDone}
-              onToggleShowDone={() => setShowDone((v) => !v)}
-              taskViewMode={settings.task_view_mode}
-              tasks={sidebarTasks}
-              onQuickAddTask={handleQuickAddTask}
-              onToggleTaskDone={handleToggleTaskDone}
-              onSelectTask={(task) => setDrawer({ kind: "task", task })}
-              onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
-            />
+        <AnimatePresence mode="wait" initial={false}>
+          {mode === "tasks" ? (
+            <motion.div
+              key="mode-tasks"
+              className="workspace-stage"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            >
+              <TasksView
+                tasks={allTasks}
+                projects={projects}
+                labels={labels}
+                navMode={tasksNav}
+                onChangeNavMode={setTasksNav}
+                layout={tasksLayout}
+                onChangeLayout={setTasksLayout}
+                taskViewMode={settings.task_view_mode}
+                onChangeTaskViewMode={(m) => void updateSettings({ task_view_mode: m })}
+                onRefreshAll={async () => {
+                  await Promise.all([refreshTasks(), refreshEvents()]);
+                }}
+                onOptimisticTaskPatch={optimisticPatchTask}
+                onOptimisticTaskCreate={(temp) => setAllTasks((cur) => [temp, ...cur])}
+                onOptimisticTaskReplace={(tempId, real) =>
+                  setAllTasks((cur) => {
+                    const next = real
+                      ? cur.map((t) => (t.id === tempId ? real : t))
+                      : cur.filter((t) => t.id !== tempId);
+                    saveSnapshot({ tasks: next });
+                    return next;
+                  })
+                }
+                onSelectTask={(task) => setDrawer({ kind: "task", task })}
+                onToggleTaskDone={handleToggleTaskDone}
+                onToggleFavorite={handleToggleFavorite}
+                onScheduleTask={handleScheduleTaskQuick}
+                onRequestDeleteTask={handleRequestDeleteTask}
+                onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+                notify={notify}
+              />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="mode-calendar"
+              className="workspace-stage"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            >
+              <TaskSidebar
+                className={`${!sidebarOpen ? "collapsed" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
+                calendars={calendars}
+                hiddenCalendars={settings.hidden_calendars}
+                onToggleCalendar={(id) => void handleToggleCalendar(id)}
+                onCreateCalendar={handleCreateCalendar}
+                onUpdateCalendar={handleUpdateCalendar}
+                onDeleteCalendar={handleDeleteCalendar}
+                projects={projects}
+                selectedProjectId={selectedProjectId}
+                onSelectProject={setSelectedProjectId}
+                showDone={showDone}
+                onToggleShowDone={() => setShowDone((v) => !v)}
+                taskViewMode={settings.task_view_mode}
+                tasks={sidebarTasks}
+                onQuickAddTask={handleQuickAddTask}
+                onToggleTaskDone={handleToggleTaskDone}
+                onSelectTask={(task) => setDrawer({ kind: "task", task })}
+                onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+              />
 
-            <CalendarView
-              className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
-              calendarRef={calendarRef}
-              view={view}
-              settings={settings}
-              events={visibleEvents}
-              onDatesSet={(start, end, title) => {
-                setRangeTitle(title);
-                setRange((prev) =>
-                  prev && prev.start === start && prev.end === end ? prev : { start, end },
-                );
-              }}
-              onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
-              onEventClick={(event) => setDrawer({ kind: "event", event })}
-              onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
-              onEventDrop={handleMoveOrResize}
-              onEventResize={handleMoveOrResize}
-              onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
-              onToggleEventComplete={(ev) => {
-                const nextDone = ev.completion_state !== "all_done";
-                void api.completeEvent(ev.uid, nextDone).then(async () => {
+              <CalendarView
+                className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
+                calendarRef={calendarRef}
+                view={view}
+                settings={settings}
+                events={visibleEvents}
+                onDatesSet={(start, end, title) => {
+                  setRangeTitle(title);
+                  setRange((prev) =>
+                    prev && prev.start === start && prev.end === end ? prev : { start, end },
+                  );
+                }}
+                onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
+                onEventClick={(event) => setDrawer({ kind: "event", event })}
+                onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
+                onEventDrop={handleMoveOrResize}
+                onEventResize={handleMoveOrResize}
+                onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
+                onToggleEventComplete={(ev) => {
+                  const nextDone = ev.completion_state !== "all_done";
+                  void api.completeEvent(ev.uid, nextDone).then(async () => {
+                    await Promise.all([refreshEvents(), refreshTasks()]);
+                  });
+                }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence initial={false}>
+          {drawer && (
+            <motion.div
+              key="docked-inspector-shell"
+              className="inspector-shell"
+              initial={{ width: 0, opacity: 0 }}
+              animate={{ width: "auto", opacity: 1 }}
+              exit={{ width: 0, opacity: 0 }}
+              transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+            >
+              <InspectorDrawer
+                key={
+                  drawer.kind === "task"
+                    ? `task-${drawer.task.id}`
+                    : drawer.kind === "event"
+                      ? `ev-${drawer.event.uid}-${drawer.event.start}`
+                      : `new-${drawer.start}`
+                }
+                selection={drawer}
+                calendars={calendars}
+                projects={projects}
+                labels={labels}
+                onClose={() => setDrawer(null)}
+                onRefreshTasks={async () => {
+                  await Promise.all([refreshTasks(), refreshEvents()]);
+                }}
+                onCreateEvent={async (payload) => {
+                  await api.createEvent({
+                    ...payload,
+                    calendar_id: payload.calendar_id || settings.default_calendar_id || null,
+                    timezone: settings.timezone,
+                  });
+                  setDrawer(null);
+                  await refreshEvents();
+                  notify("Event saved");
+                }}
+                onSaveEvent={handleSaveEvent}
+                onRequestDeleteEvent={handleRequestDeleteEvent}
+                onToggleLinkedTask={async (taskId, done) => {
+                  await api.completeTask(taskId, done);
                   await Promise.all([refreshEvents(), refreshTasks()]);
-                });
-              }}
-            />
-          </>
-        )}
-        {drawer && (
-          <InspectorDrawer
-            key={
-              drawer.kind === "task"
-                ? `task-${drawer.task.id}`
-                : drawer.kind === "event"
-                  ? `ev-${drawer.event.uid}-${drawer.event.start}`
-                  : `new-${drawer.start}`
-            }
-            selection={drawer}
-            calendars={calendars}
-            projects={projects}
-            labels={labels}
-            onClose={() => setDrawer(null)}
-            onRefreshTasks={async () => {
-              await Promise.all([refreshTasks(), refreshEvents()]);
-            }}
-            onCreateEvent={async (payload) => {
-              await api.createEvent({
-                ...payload,
-                calendar_id: payload.calendar_id || settings.default_calendar_id || null,
-                timezone: settings.timezone,
-              });
-              setDrawer(null);
-              await refreshEvents();
-              notify("Event saved");
-            }}
-            onSaveEvent={handleSaveEvent}
-            onRequestDeleteEvent={handleRequestDeleteEvent}
-            onToggleLinkedTask={async (taskId, done) => {
-              await api.completeTask(taskId, done);
-              await Promise.all([refreshEvents(), refreshTasks()]);
-              setDrawer(null);
-            }}
-            onUnlink={async (linkId) => {
-              await api.unlink(linkId);
-              await Promise.all([refreshEvents(), refreshTasks()]);
-              setDrawer(null);
-              notify("Link removed");
-            }}
-            onSaveTask={async (task, updates) => {
-              setDrawer(null);
-              const nextDue = updates.due_date === "" ? null : updates.due_date;
-              await optimisticPatchTask(
-                task.id,
-                {
-                  title: updates.title,
-                  description: updates.description || null,
-                  project_id: updates.project_id,
-                  priority: updates.priority,
-                  due_date: nextDue,
-                  hex_color: updates.hex_color || null,
-                  done: updates.done,
-                  is_favorite: updates.is_favorite,
-                  repeat_after: updates.repeat_after,
-                  repeat_mode: updates.repeat_mode,
-                  estimate_minutes: updates.estimate_minutes || null,
-                },
-                () => api.updateTask(task.id, updates),
-                "Task saved",
-              );
-            }}
-            onSelectTaskById={(taskId) => {
-              const target = allTasks.find((t) => t.id === taskId);
-              if (target) setDrawer({ kind: "task", task: target });
-            }}
-            onScheduleTaskQuick={handleScheduleTaskQuick}
-            onRequestDeleteTask={handleRequestDeleteTask}
-          />
-        )}
+                  setDrawer(null);
+                }}
+                onUnlink={async (linkId) => {
+                  await api.unlink(linkId);
+                  await Promise.all([refreshEvents(), refreshTasks()]);
+                  setDrawer(null);
+                  notify("Link removed");
+                }}
+                onSaveTask={async (task, updates) => {
+                  setDrawer(null);
+                  const nextDue = updates.due_date === "" ? null : updates.due_date;
+                  await optimisticPatchTask(
+                    task.id,
+                    {
+                      title: updates.title,
+                      description: updates.description || null,
+                      project_id: updates.project_id,
+                      priority: updates.priority,
+                      due_date: nextDue,
+                      hex_color: updates.hex_color || null,
+                      done: updates.done,
+                      is_favorite: updates.is_favorite,
+                      repeat_after: updates.repeat_after,
+                      repeat_mode: updates.repeat_mode,
+                      estimate_minutes: updates.estimate_minutes || null,
+                    },
+                    () => api.updateTask(task.id, updates),
+                    "Task saved",
+                  );
+                }}
+                onSelectTaskById={(taskId) => {
+                  const target = allTasks.find((t) => t.id === taskId);
+                  if (target) setDrawer({ kind: "task", task: target });
+                }}
+                onScheduleTaskQuick={handleScheduleTaskQuick}
+                onRequestDeleteTask={handleRequestDeleteTask}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
+      <AnimatePresence>
       {contextMenu?.kind === "event" && (
         <ContextMenu
           x={contextMenu.x}
@@ -1038,6 +1078,7 @@ export function App() {
             }))}
         />
       )}
+      </AnimatePresence>
 
       {showCommand && (
         <CommandPalette
@@ -1062,40 +1103,43 @@ export function App() {
         />
       )}
 
-      {showSettings && (
-        <SettingsModal
-          settings={settings}
-          calendars={calendars}
-          projects={projects}
-          onUpdate={(u) => void updateSettings(u)}
-          onSyncNow={async () => {
-            const stats = await api.forceSync();
-            await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
-            const pruned = stats.links_pruned + stats.task_links_pruned;
-            notify(
-              pruned > 0
-                ? `Synced in ${stats.duration_ms}ms (${pruned} stale links pruned)`
-                : `Synced in ${stats.duration_ms}ms`,
-            );
-          }}
-          onClearCache={() => {
-            clearSnapshot();
-            notify("Local cache cleared");
-          }}
-          onOpenShares={() => {
-            setShowSettings(false);
-            setShowShares(true);
-          }}
-          onLogout={() => {
-            void api.logout().then(() => {
+      <AnimatePresence>
+        {showSettings && (
+          <SettingsModal
+            key="settings-modal"
+            settings={settings}
+            calendars={calendars}
+            projects={projects}
+            onUpdate={(u) => void updateSettings(u)}
+            onSyncNow={async () => {
+              const stats = await api.forceSync();
+              await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
+              const pruned = stats.links_pruned + stats.task_links_pruned;
+              notify(
+                pruned > 0
+                  ? `Synced in ${stats.duration_ms}ms (${pruned} stale links pruned)`
+                  : `Synced in ${stats.duration_ms}ms`,
+              );
+            }}
+            onClearCache={() => {
               clearSnapshot();
+              notify("Local cache cleared");
+            }}
+            onOpenShares={() => {
               setShowSettings(false);
-              setAuthenticated(false);
-            });
-          }}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
+              setShowShares(true);
+            }}
+            onLogout={() => {
+              void api.logout().then(() => {
+                clearSnapshot();
+                setShowSettings(false);
+                setAuthenticated(false);
+              });
+            }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {showShares && (
         <ShareFeedsModal
@@ -1156,12 +1200,24 @@ export function App() {
         />
       )}
 
-      {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key="toast-pill"
+            className="toast"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12, x: "-50%" }}
+            animate={{ opacity: 1, y: 0, x: "-50%" }}
+            exit={{ opacity: 0, y: 8, x: "-50%" }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }
 export default App;

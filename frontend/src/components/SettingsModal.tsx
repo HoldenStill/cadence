@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { RefreshCw, Share2, Trash2, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   THEME_PRESETS,
   type CalendarInfo,
@@ -76,9 +77,20 @@ export function SettingsModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
+    <motion.div
+      className="modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+      onClick={onClose}
+    >
+      <motion.div
         className="modal settings-modal"
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Settings"
@@ -101,12 +113,27 @@ export function SettingsModal({
               onClick={() => setTab(t.id)}
             >
               {t.label}
-              {tab === t.id && <span className="settings-tab-indicator" />}
+              {tab === t.id && (
+                <motion.span
+                  layoutId="settings-tab-line"
+                  className="settings-tab-indicator"
+                  transition={{ type: "spring", stiffness: 500, damping: 38 }}
+                />
+              )}
             </button>
           ))}
         </div>
 
         <div className="modal-body" style={{ maxHeight: "62vh", overflowY: "auto" }}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -3 }}
+              transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
           {tab === "appearance" && (
             <>
               <div className="field-row">
@@ -394,6 +421,8 @@ export function SettingsModal({
               ))}
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         <div className="modal-footer" style={{ justifyContent: "space-between" }}>
@@ -404,7 +433,7 @@ export function SettingsModal({
             Done
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

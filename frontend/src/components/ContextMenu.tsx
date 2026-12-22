@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { motion } from "motion/react";
 import { EVENT_PALETTE } from "../types";
 
 export interface ContextMenuItem {
@@ -56,10 +57,14 @@ export function ContextMenu({
   const top = Math.min(y, window.innerHeight - 320);
 
   return (
-    <div
+    <motion.div
       ref={ref}
       className="context-menu"
       style={{ left: Math.max(8, left), top: Math.max(8, top) }}
+      initial={{ opacity: 0, scale: 0.94 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.95 }}
+      transition={{ duration: 0.13, ease: [0.23, 1, 0.32, 1] }}
       role="menu"
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -134,6 +139,6 @@ export function ContextMenu({
           ))}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }

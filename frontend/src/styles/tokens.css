@@ -1826,20 +1826,142 @@ textarea:focus-visible {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .inspector-drawer,
-  .modal-backdrop,
-  .modal,
-  .toast,
-  .context-menu {
-    animation: none !important;
+/* Motion helpers (layoutId pills, stage crossfade, sidebar collapse, checkbox pop) */
+.workspace-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.inspector-shell {
+  display: flex;
+  flex-shrink: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.rail-btn {
+  position: relative;
+}
+
+.rail-btn.active {
+  background: transparent;
+  border-color: transparent;
+}
+
+.rail-active-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  z-index: 0;
+}
+
+.rail-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.segmented-animated {
+  position: relative;
+}
+
+.segmented-animated.active {
+  background: transparent !important;
+}
+
+.segmented-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  z-index: 0;
+}
+
+.segmented-text {
+  position: relative;
+  z-index: 1;
+}
+
+.sidebar {
+  transition: width 220ms var(--ease-drawer), opacity 180ms var(--ease-out), border-color 180ms ease;
+}
+
+.sidebar.collapsed {
+  display: flex;
+  width: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.78);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.task-check.checked,
+.fc-event-check.checked {
+  animation: check-pop 200ms var(--ease-out);
+}
+
+/* Remove old CSS mount animations on elements now driven by MotionConfig + AnimatePresence */
+.inspector-drawer,
+.modal.settings-modal,
+.context-menu,
+.toast {
+  animation: none;
+}
+
+@media (max-width: 768px) {
+  .inspector-shell {
+    position: fixed;
+    inset: 0;
+    width: auto !important;
+    z-index: 50;
+    pointer-events: none;
   }
 
-  .btn,
-  .rail-btn,
-  .nav-row,
-  .swatch-btn,
-  .day-pill {
+  .inspector-shell > * {
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .sidebar,
+  :root:not([data-motion="full"]) .btn,
+  :root:not([data-motion="full"]) .rail-btn,
+  :root:not([data-motion="full"]) .nav-row,
+  :root:not([data-motion="full"]) .swatch-btn,
+  :root:not([data-motion="full"]) .day-pill {
     transition: none !important;
   }
+
+  :root:not([data-motion="full"]) .task-check.checked,
+  :root:not([data-motion="full"]) .fc-event-check.checked {
+    animation: none !important;
+  }
+}
+
+:root[data-motion="reduced"] .sidebar,
+:root[data-motion="reduced"] .btn,
+:root[data-motion="reduced"] .rail-btn,
+:root[data-motion="reduced"] .nav-row,
+:root[data-motion="reduced"] .swatch-btn,
+:root[data-motion="reduced"] .day-pill {
+  transition: none !important;
 }
