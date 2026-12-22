@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
+import time as time_mod
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -13,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 import caldav
 import httpx
+from icalendar import Calendar
 
 from cadence.db import OverlayDB
 from cadence.recurrence import (
@@ -65,6 +68,49 @@ class CalDAVClient:
         self.default_tz = default_tz
         self.cache_hits = 0
         self.cache_misses = 0
+        self._lock = threading.Lock()
+        self._http_client: httpx.Client | None = None
+        self._async_client: httpx.AsyncClient | None = None
+        self._calendars_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._events_mem_cache: dict[str, tuple[str, dict[str, str]]] = {}
+        self._summaries_mem_cache: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {}
+
+    def _get_http_client(self) -> httpx.Client:
+        with self._lock:
+            if self._http_client is None or self._http_client.is_closed:
+                self._http_client = httpx.Client(
+                    auth=(self.username, self.password),
+                    timeout=15.0,
+                    limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+                )
+            return self._http_client
+
+    def _get_async_client(self) -> httpx.AsyncClient:
+        if self._async_client is None or self._async_client.is_closed:
+            self._async_client = httpx.AsyncClient(
+                timeout=5.0,
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+            )
+        return self._async_client
+
+    async def aclose(self) -> None:
+        if self._async_client is not None and not self._async_client.is_closed:
+            await self._async_client.aclose()
+            self._async_client = None
+        with self._lock:
+            if self._http_client is not None and not self._http_client.is_closed:
+                self._http_client.close()
+                self._http_client = None
+
+    def _invalidate_calendars_cache(self, cal_url: str | None = None) -> None:
+        with self._lock:
+            self._calendars_cache = None
+            if cal_url is not None:
+                self._events_mem_cache.pop(cal_url, None)
+                self._summaries_mem_cache.pop(cal_url, None)
+            else:
+                self._events_mem_cache.clear()
+                self._summaries_mem_cache.clear()
 
     def _dav_client(self) -> caldav.DAVClient:
         return caldav.DAVClient(
@@ -86,50 +132,68 @@ class CalDAVClient:
 
     async def ping(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(self.base_url, follow_redirects=False)
-                return resp.status_code in (200, 301, 302, 401)
+            resp = await self._get_async_client().get(self.base_url, follow_redirects=False)
+            return resp.status_code in (200, 301, 302, 401)
         except Exception:
             return False
 
-    def _list_calendars_sync(self) -> list[dict[str, Any]]:
-        client = self._dav_client()
-        principal = client.principal()
-        calendars = principal.calendars()
+    def _list_calendars_sync(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        if not force_refresh:
+            with self._lock:
+                if self._calendars_cache is not None:
+                    ts, cached_cals = self._calendars_cache
+                    if time_mod.monotonic() - ts < 1.5:
+                        return list(cached_cals)
+
+        principal_url = f"{self.base_url}/{self.username}/"
+        body = (
+            '<?xml version="1.0" encoding="utf-8" ?>'
+            '<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" '
+            'xmlns:CS="http://calendarserver.org/ns/" xmlns:I="http://apple.com/ns/ical/">'
+            "<D:prop>"
+            "<D:resourcetype/>"
+            "<D:displayname/>"
+            "<I:calendar-color/>"
+            "<CS:getctag/>"
+            "</D:prop>"
+            "</D:propfind>"
+        )
+        client = self._get_http_client()
+        resp = client.request(
+            "PROPFIND",
+            principal_url,
+            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            content=body.encode("utf-8"),
+        )
+        resp.raise_for_status()
+        root = ET.fromstring(resp.text)
+
         result: list[dict[str, Any]] = []
-        for idx, cal in enumerate(calendars):
-            url = str(cal.url)
+        idx = 0
+        for response_el in root.findall("D:response", NS):
+            href_el = response_el.find("D:href", NS)
+            if href_el is None or not href_el.text:
+                continue
+            rt_el = response_el.find(".//D:resourcetype", NS)
+            if rt_el is None or rt_el.find("C:calendar", NS) is None:
+                continue
+            href = href_el.text.strip()
+            url = urljoin(f"{self.base_url}/", href)
             if not url.endswith("/"):
                 url += "/"
             cal_id = self._calendar_id_from_url(url)
-            name = (
-                cal.get_display_name()
-                if hasattr(cal, "get_display_name")
-                else getattr(cal, "name", None)
-            ) or cal_id
+
+            name_el = response_el.find(".//D:displayname", NS)
+            color_el = response_el.find(".//I:calendar-color", NS)
+            ctag_el = response_el.find(".//CS:getctag", NS)
+
+            name = name_el.text.strip() if name_el is not None and name_el.text else cal_id
             color = None
-            ctag = None
-            try:
-                props = cal.get_properties(
-                    [
-                        caldav.dav.DisplayName(),
-                        caldav.elements.ical.CalendarColor(),
-                        caldav.elements.cdav.CSGetCTag()
-                        if hasattr(caldav.elements.cdav, "CSGetCTag")
-                        else caldav.dav.ResourceType(),
-                    ]
-                )
-                for k, v in props.items():
-                    if "displayname" in k.lower() and v:
-                        name = str(v)
-                    elif "calendar-color" in k.lower() and v:
-                        color = str(v)[:7] if str(v).startswith("#") else str(v)
-                    elif "getctag" in k.lower() and v:
-                        ctag = str(v)
-            except Exception:
-                pass
-            if ctag is None:
-                ctag = self._fetch_ctag_sync(url)
+            if color_el is not None and color_el.text:
+                raw_color = color_el.text.strip()
+                color = raw_color[:7] if raw_color.startswith("#") else raw_color
+            ctag = ctag_el.text.strip() if ctag_el is not None and ctag_el.text else ""
+
             result.append(
                 {
                     "id": cal_id,
@@ -141,6 +205,10 @@ class CalDAVClient:
                     "ctag": ctag,
                 }
             )
+            idx += 1
+
+        with self._lock:
+            self._calendars_cache = (time_mod.monotonic(), list(result))
         return result
 
     def _fetch_ctag_sync(self, calendar_url: str) -> str:
@@ -150,14 +218,13 @@ class CalDAVClient:
             "<D:prop><CS:getctag/></D:prop>"
             "</D:propfind>"
         )
-        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-            resp = client.request(
-                "PROPFIND",
-                calendar_url,
-                headers={"Depth": "0", "Content-Type": "application/xml; charset=utf-8"},
-                content=body.encode("utf-8"),
-            )
-            resp.raise_for_status()
+        resp = self._get_http_client().request(
+            "PROPFIND",
+            calendar_url,
+            headers={"Depth": "0", "Content-Type": "application/xml; charset=utf-8"},
+            content=body.encode("utf-8"),
+        )
+        resp.raise_for_status()
         root = ET.fromstring(resp.text)
         el = root.find(".//CS:getctag", NS)
         return el.text.strip() if el is not None and el.text else ""
@@ -181,8 +248,54 @@ class CalDAVClient:
             events_map[uid] = raw
         return events_map
 
-    async def list_calendars(self) -> list[dict[str, Any]]:
-        return await asyncio.to_thread(self._list_calendars_sync)
+    def _build_summaries(self, events_map: dict[str, str]) -> dict[str, dict[str, Any]]:
+        summaries: dict[str, dict[str, Any]] = {}
+        for uid, raw_ics in events_map.items():
+            try:
+                parsed = Calendar.from_ical(raw_ics)
+                for comp in parsed.walk("VEVENT"):
+                    if comp.get("RECURRENCE-ID") is None:
+                        dt_s = comp.get("DTSTART")
+                        dt_e = comp.get("DTEND")
+                        summaries[uid] = {
+                            "title": str(comp.get("SUMMARY", "")),
+                            "start": dt_s.dt.isoformat() if dt_s else None,
+                            "end": dt_e.dt.isoformat() if dt_e else None,
+                        }
+                        break
+            except Exception:
+                continue
+        return summaries
+
+    def get_cached_event_summaries(self) -> dict[str, dict[str, Any]]:
+        """Return {uid: {title, start, end}} from memory or SQLite cache with zero network calls."""
+        merged: dict[str, dict[str, Any]] = {}
+        with self._lock:
+            for _cal_url, (_ctag, summaries) in self._summaries_mem_cache.items():
+                merged.update(summaries)
+        if merged:
+            return merged
+        # Hydrate lazily from SQLite cache entries if process just started
+        try:
+            with self.db.connection() as conn:
+                rows = conn.execute(
+                    "SELECT calendar_url, ctag, events_json FROM caldav_cache"
+                ).fetchall()
+            for row in rows:
+                try:
+                    raw_map = json.loads(row["events_json"])
+                except Exception:
+                    continue
+                summaries = self._build_summaries(raw_map)
+                with self._lock:
+                    self._summaries_mem_cache[row["calendar_url"]] = (row["ctag"] or "", summaries)
+                merged.update(summaries)
+        except Exception:
+            pass
+        return merged
+
+    async def list_calendars(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._list_calendars_sync, force_refresh)
 
     async def ensure_default_calendar(
         self, name: str = "Personal", color_hex: str = "#5B8DEF"
@@ -209,15 +322,15 @@ class CalDAVClient:
             "</C:supported-calendar-component-set>"
             "</D:prop></D:set></C:mkcalendar>"
         )
-        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-            resp = client.request(
-                "MKCALENDAR",
-                cal_url,
-                headers={"Content-Type": "application/xml; charset=utf-8"},
-                content=xml_body.encode("utf-8"),
-            )
-            if resp.status_code not in (200, 201, 204):
-                resp.raise_for_status()
+        resp = self._get_http_client().request(
+            "MKCALENDAR",
+            cal_url,
+            headers={"Content-Type": "application/xml; charset=utf-8"},
+            content=xml_body.encode("utf-8"),
+        )
+        if resp.status_code not in (200, 201, 204):
+            resp.raise_for_status()
+        self._invalidate_calendars_cache()
         ctag = self._fetch_ctag_sync(cal_url)
         return {
             "id": cal_id,
@@ -249,15 +362,15 @@ class CalDAVClient:
                 f"<D:set><D:prop>{''.join(props)}</D:prop></D:set>"
                 "</D:propertyupdate>"
             )
-            with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-                resp = client.request(
-                    "PROPPATCH",
-                    cal_url,
-                    headers={"Content-Type": "application/xml; charset=utf-8"},
-                    content=xml_body.encode("utf-8"),
-                )
-                resp.raise_for_status()
-        cals = self._list_calendars_sync()
+            resp = self._get_http_client().request(
+                "PROPPATCH",
+                cal_url,
+                headers={"Content-Type": "application/xml; charset=utf-8"},
+                content=xml_body.encode("utf-8"),
+            )
+            resp.raise_for_status()
+        self._invalidate_calendars_cache()
+        cals = self._list_calendars_sync(force_refresh=True)
         for c in cals:
             if c["id"] == calendar_id:
                 return c
@@ -270,13 +383,13 @@ class CalDAVClient:
 
     def _delete_calendar_sync(self, calendar_id: str) -> bool:
         cal_url = self._calendar_url_for_id(calendar_id)
-        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-            resp = client.delete(cal_url)
-            if resp.status_code == 404:
-                return False
-            if resp.status_code not in (200, 204):
-                resp.raise_for_status()
+        resp = self._get_http_client().delete(cal_url)
+        if resp.status_code == 404:
+            return False
+        if resp.status_code not in (200, 204):
+            resp.raise_for_status()
         self.db.delete_cache_entry(cal_url)
+        self._invalidate_calendars_cache(cal_url)
         return True
 
     async def delete_calendar(self, calendar_id: str) -> bool:
@@ -284,11 +397,23 @@ class CalDAVClient:
 
     def _get_cached_events_map_sync(self, cal_info: dict[str, Any]) -> dict[str, str]:
         cal_url = cal_info["url"]
-        live_ctag = self._fetch_ctag_sync(cal_url)
+        live_ctag = cal_info.get("ctag") or self._fetch_ctag_sync(cal_url)
+
+        if live_ctag:
+            with self._lock:
+                mem = self._events_mem_cache.get(cal_url)
+                if mem and mem[0] == live_ctag:
+                    self.cache_hits += 1
+                    return mem[1]
+
         cached = self.db.get_cache_entry(cal_url)
         if cached and live_ctag and cached["ctag"] == live_ctag:
             self.cache_hits += 1
-            return json.loads(cached["events_json"])
+            events_map = json.loads(cached["events_json"])
+            with self._lock:
+                self._events_mem_cache[cal_url] = (live_ctag, events_map)
+                self._summaries_mem_cache[cal_url] = (live_ctag, self._build_summaries(events_map))
+            return events_map
 
         self.cache_misses += 1
         events_map = self._fetch_all_ics_sync(cal_url)
@@ -299,11 +424,17 @@ class CalDAVClient:
             color_hex=cal_info.get("color_hex"),
             events_map=events_map,
         )
+        with self._lock:
+            self._events_mem_cache[cal_url] = (live_ctag or "", events_map)
+            self._summaries_mem_cache[cal_url] = (
+                live_ctag or "",
+                self._build_summaries(events_map),
+            )
         return events_map
 
-    async def get_all_cached_uids(self) -> set[str]:
+    async def get_all_cached_uids(self, force_refresh: bool = True) -> set[str]:
         """Return authoritative set of all event UIDs across all Radicale calendars."""
-        cals = await self.list_calendars()
+        cals = await self.list_calendars(force_refresh=force_refresh)
         uids: set[str] = set()
         for cal in cals:
             events_map = await asyncio.to_thread(self._get_cached_events_map_sync, cal)
@@ -316,9 +447,10 @@ class CalDAVClient:
         range_end: datetime,
         calendar_ids: list[str] | None = None,
         target_tz: str | None = None,
+        force_refresh: bool = False,
     ) -> list[dict[str, Any]]:
         tz = target_tz or self.default_tz
-        cals = await self.list_calendars()
+        cals = await self.list_calendars(force_refresh=force_refresh)
         if calendar_ids is not None:
             allowed = set(calendar_ids)
             cals = [c for c in cals if c["id"] in allowed]
@@ -338,24 +470,24 @@ class CalDAVClient:
         cal_url = self._calendar_url_for_id(calendar_id)
         safe_uid = uid.replace("/", "_")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
-        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-            resp = client.put(
-                event_url,
-                headers={"Content-Type": "text/calendar; charset=utf-8"},
-                content=ics_text.encode("utf-8"),
-            )
-            resp.raise_for_status()
+        resp = self._get_http_client().put(
+            event_url,
+            headers={"Content-Type": "text/calendar; charset=utf-8"},
+            content=ics_text.encode("utf-8"),
+        )
+        resp.raise_for_status()
         self.db.delete_cache_entry(cal_url)
+        self._invalidate_calendars_cache(cal_url)
 
     def _delete_ics_sync(self, calendar_id: str, uid: str) -> None:
         cal_url = self._calendar_url_for_id(calendar_id)
         safe_uid = uid.replace("/", "_")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
-        with httpx.Client(auth=(self.username, self.password), timeout=10.0) as client:
-            resp = client.delete(event_url)
-            if resp.status_code not in (200, 204, 404):
-                resp.raise_for_status()
+        resp = self._get_http_client().delete(event_url)
+        if resp.status_code not in (200, 204, 404):
+            resp.raise_for_status()
         self.db.delete_cache_entry(cal_url)
+        self._invalidate_calendars_cache(cal_url)
 
     async def find_event_raw(self, uid: str, calendar_id: str | None = None) -> tuple[str, str]:
         """Locate (calendar_id, raw_ics) for an event UID."""

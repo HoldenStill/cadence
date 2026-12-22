@@ -59,7 +59,11 @@ def create_app() -> FastAPI:
                 await stack.enter_async_context(mcp_app.lifespan(app))
             elif mcp_instance is not None and hasattr(mcp_instance, "session_manager"):
                 await stack.enter_async_context(mcp_instance.session_manager.run())
-            yield
+            try:
+                yield
+            finally:
+                await vikunja.aclose()
+                await caldav.aclose()
 
     app = FastAPI(title="Cadence", version="0.1.0", lifespan=lifespan)
     app.state.db = db
@@ -105,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(links.router)
     app.include_router(settings_router.router)
+    app.include_router(settings_router.sync_router)
     app.include_router(shares.api_router)
     app.include_router(shares.public_router)
 

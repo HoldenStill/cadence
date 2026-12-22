@@ -14,6 +14,7 @@ import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
+import { loadSnapshot, saveSnapshot } from "./utils/cache";
 import type {
   AppMode,
   CalendarEventItem,
@@ -87,6 +88,7 @@ function loadInitialUIState(): PersistedUIState {
 
 export function App() {
   const initialUI = useMemo(() => loadInitialUIState(), []);
+  const initialSnapshot = useMemo(() => loadSnapshot(), []);
   const calendarRef = useRef<FullCalendar>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
@@ -96,12 +98,21 @@ export function App() {
   const [tasksLayout, setTasksLayout] = useState<TasksLayoutMode>(initialUI.tasksLayout);
   const [tasksNav, setTasksNav] = useState<TasksNavState>(initialUI.tasksNav);
 
-  const [settings, setSettings] = useState<UISettings>(DEFAULT_SETTINGS);
-  const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
-  const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const [labels, setLabels] = useState<LabelItem[]>([]);
-  const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
-  const [events, setEvents] = useState<CalendarEventItem[]>([]);
+  const [settings, setSettings] = useState<UISettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...(initialSnapshot?.settings || {}),
+  }));
+  const [calendars, setCalendars] = useState<CalendarInfo[]>(
+    () => initialSnapshot?.calendars || [],
+  );
+  const [projects, setProjects] = useState<ProjectInfo[]>(
+    () => initialSnapshot?.projects || [],
+  );
+  const [labels, setLabels] = useState<LabelItem[]>(() => initialSnapshot?.labels || []);
+  const [allTasks, setAllTasks] = useState<TaskItem[]>(() => initialSnapshot?.tasks || []);
+  const [events, setEvents] = useState<CalendarEventItem[]>(
+    () => initialSnapshot?.events || [],
+  );
 
   const [rangeTitle, setRangeTitle] = useState("Cadence");
   const [range, setRange] = useState<{ start: string; end: string } | null>(null);
@@ -179,13 +190,14 @@ export function App() {
   }, []);
 
   const refreshEvents = useCallback(
-    async (startIso?: string, endIso?: string) => {
+    async (startIso?: string, endIso?: string, cleanup = false) => {
       const targetStart = startIso || range?.start;
       const targetEnd = endIso || range?.end;
       if (!targetStart || !targetEnd) return;
       try {
-        const data = await api.listEvents(targetStart, targetEnd);
+        const data = await api.listEvents(targetStart, targetEnd, undefined, cleanup);
         setEvents(data);
+        saveSnapshot({ events: data, range: { start: targetStart, end: targetEnd } });
       } catch (err) {
         notify(err instanceof Error ? err.message : "Failed to load events");
       }
@@ -203,6 +215,7 @@ export function App() {
       setAllTasks(taskData);
       setProjects(projData);
       setLabels(lblData);
+      saveSnapshot({ tasks: taskData, projects: projData, labels: lblData });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load tasks");
     }
@@ -211,8 +224,9 @@ export function App() {
   const refreshBootstrap = useCallback(async () => {
     try {
       const [s, cals] = await Promise.all([api.getSettings(), api.listCalendars()]);
-      setSettings(s);
+      setSettings((prev) => ({ ...prev, ...s }));
       setCalendars(cals);
+      saveSnapshot({ settings: s, calendars: cals });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load workspace");
     }
@@ -252,11 +266,19 @@ export function App() {
 
   const updateSettings = useCallback(
     async (updates: Partial<UISettings>) => {
-      setSettings((prev) => ({ ...prev, ...updates }));
+      let prevSettings: UISettings | null = null;
+      setSettings((prev) => {
+        prevSettings = prev;
+        const next = { ...prev, ...updates };
+        saveSnapshot({ settings: next });
+        return next;
+      });
       try {
         const saved = await api.updateSettings(updates);
         setSettings(saved);
+        saveSnapshot({ settings: saved });
       } catch (err) {
+        if (prevSettings) setSettings(prevSettings);
         notify(err instanceof Error ? err.message : "Failed to save settings");
       }
     },
@@ -342,20 +364,113 @@ export function App() {
     notify("Calendar deleted");
   }
 
+  const optimisticPatchTask = useCallback(
+    async (
+      taskId: number,
+      patch: Partial<TaskItem>,
+      request: () => Promise<unknown>,
+      successMsg?: string,
+    ) => {
+      const prevTasks = allTasks;
+      setAllTasks((cur) => {
+        const next = cur.map((t) => (t.id === taskId ? { ...t, ...patch } : t));
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+      if (successMsg) notify(successMsg);
+      try {
+        await request();
+      } catch (err) {
+        setAllTasks(prevTasks);
+        saveSnapshot({ tasks: prevTasks });
+        notify(err instanceof Error ? err.message : "Action failed — reverted");
+      }
+    },
+    [allTasks, notify],
+  );
+
   async function handleQuickAddTask(title: string) {
-    await api.createTask({ title, project_id: selectedProjectId });
-    await refreshTasks();
+    const tempId = -Date.now();
+    const targetProject = selectedProjectId ?? projects[0]?.id ?? 1;
+    const tempTask: TaskItem = {
+      id: tempId,
+      title,
+      description: null,
+      done: false,
+      project_id: targetProject,
+      priority: 0,
+      due_date: null,
+      hex_color: null,
+      is_favorite: false,
+      repeat_after: 0,
+      repeat_mode: 0,
+      bucket_id: 0,
+      estimate_minutes: null,
+      parent_task_id: null,
+      parent_task_title: null,
+      created: new Date().toISOString(),
+      labels: [],
+      label_items: [],
+      subtasks: [],
+      linked_events: [],
+    };
+    setAllTasks((cur) => [tempTask, ...cur]);
     notify("Task added");
+    try {
+      const created = await api.createTask({ title, project_id: selectedProjectId });
+      setAllTasks((cur) => {
+        const next = cur.map((t) => (t.id === tempId ? created : t));
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+    } catch (err) {
+      setAllTasks((cur) => cur.filter((t) => t.id !== tempId));
+      notify(err instanceof Error ? err.message : "Failed to add task");
+    }
   }
 
   async function handleToggleTaskDone(task: TaskItem) {
-    await api.completeTask(task.id, !task.done);
-    await Promise.all([refreshTasks(), refreshEvents()]);
+    const nextDone = !task.done;
+    const prevTasks = allTasks;
+    const prevEvents = events;
+    setAllTasks((cur) => {
+      const next = cur.map((t) => (t.id === task.id ? { ...t, done: nextDone } : t));
+      saveSnapshot({ tasks: next });
+      return next;
+    });
+    if (task.linked_events.length > 0) {
+      setEvents((cur) =>
+        cur.map((ev) => {
+          if (!ev.linked_tasks.some((lt) => lt.task_id === task.id)) return ev;
+          const updatedLinked = ev.linked_tasks.map((lt) =>
+            lt.task_id === task.id ? { ...lt, done: nextDone } : lt,
+          );
+          const doneCount = updatedLinked.filter((lt) => lt.done).length;
+          const completion_state =
+            doneCount === 0
+              ? "open"
+              : doneCount === updatedLinked.length
+                ? "all_done"
+                : "partial";
+          return { ...ev, linked_tasks: updatedLinked, linked_done_count: doneCount, completion_state };
+        }),
+      );
+    }
+    try {
+      await api.completeTask(task.id, nextDone);
+    } catch (err) {
+      setAllTasks(prevTasks);
+      setEvents(prevEvents);
+      notify(err instanceof Error ? err.message : "Failed to update task");
+    }
   }
 
   async function handleToggleFavorite(task: TaskItem) {
-    await api.updateTask(task.id, { is_favorite: !task.is_favorite });
-    await refreshTasks();
+    await optimisticPatchTask(
+      task.id,
+      { is_favorite: !task.is_favorite },
+      () => api.updateTask(task.id, { is_favorite: !task.is_favorite }),
+    );
   }
 
   async function handleExternalTaskDrop(taskId: number, startIso: string) {
@@ -386,15 +501,46 @@ export function App() {
     updates: Parameters<typeof api.updateEvent>[1],
   ) {
     const execute = async (scope: RecurrenceScope) => {
-      await api.updateEvent(ev.uid, {
-        ...updates,
-        calendar_id: ev.calendar_id,
-        scope,
-        occurrence_start: ev.occurrence_start || ev.start,
-      });
+      const prevEvents = events;
       setDrawer(null);
-      await refreshEvents();
+      if (scope === "all") {
+        setEvents((cur) => {
+          const next = cur.map((item) =>
+            item.uid === ev.uid
+              ? {
+                  ...item,
+                  title: updates.title ?? item.title,
+                  start: updates.start_datetime ?? item.start,
+                  end: updates.end_datetime ?? item.end,
+                  all_day: updates.all_day ?? item.all_day,
+                  color_hex: updates.color_hex ?? item.color_hex,
+                  description: updates.description ?? item.description,
+                  location: updates.location ?? item.location,
+                  notes_md: updates.notes_md ?? item.notes_md,
+                  rrule: updates.rrule ?? item.rrule,
+                  is_recurring: updates.rrule !== undefined ? Boolean(updates.rrule) : item.is_recurring,
+                }
+              : item,
+          );
+          saveSnapshot({ events: next });
+          return next;
+        });
+      }
       notify("Event updated");
+      try {
+        await api.updateEvent(ev.uid, {
+          ...updates,
+          calendar_id: ev.calendar_id,
+          scope,
+          occurrence_start: ev.occurrence_start || ev.start,
+        });
+        if (scope !== "all" || updates.rrule !== undefined) {
+          await refreshEvents();
+        }
+      } catch (err) {
+        setEvents(prevEvents);
+        notify(err instanceof Error ? err.message : "Failed to update event");
+      }
     };
     if (ev.is_recurring) {
       setPendingScope({ actionLabel: "Edit", run: execute });
@@ -405,15 +551,30 @@ export function App() {
 
   function handleMoveOrResize(ev: CalendarEventItem, newStart: string, newEnd: string) {
     const execute = async (scope: RecurrenceScope) => {
-      await api.updateEvent(ev.uid, {
-        calendar_id: ev.calendar_id,
-        scope,
-        occurrence_start: ev.occurrence_start || ev.start,
-        start_datetime: newStart,
-        end_datetime: newEnd,
-      });
-      await refreshEvents();
+      const prevEvents = events;
+      if (scope === "all") {
+        setEvents((cur) => {
+          const next = cur.map((item) =>
+            item.uid === ev.uid ? { ...item, start: newStart, end: newEnd } : item,
+          );
+          saveSnapshot({ events: next });
+          return next;
+        });
+      }
       notify("Event rescheduled");
+      try {
+        await api.updateEvent(ev.uid, {
+          calendar_id: ev.calendar_id,
+          scope,
+          occurrence_start: ev.occurrence_start || ev.start,
+          start_datetime: newStart,
+          end_datetime: newEnd,
+        });
+        if (scope !== "all") await refreshEvents();
+      } catch (err) {
+        setEvents(prevEvents);
+        notify(err instanceof Error ? err.message : "Failed to move event");
+      }
     };
     if (ev.is_recurring) {
       setPendingScope({ actionLabel: "Move", run: execute });
@@ -427,16 +588,29 @@ export function App() {
       if (ev.linked_total_count > 0 && scope === "all") {
         setPendingDelete({ kind: "event", event: ev, scope });
       } else {
+        const prevEvents = events;
+        setDrawer(null);
+        setEvents((cur) =>
+          cur.filter((item) =>
+            scope === "all"
+              ? item.uid !== ev.uid
+              : !(item.uid === ev.uid && item.start === ev.start),
+          ),
+        );
+        notify("Event deleted");
         void api
           .deleteEvent(ev.uid, {
             calendar_id: ev.calendar_id,
             scope,
             occurrence_start: ev.occurrence_start || ev.start,
           })
-          .then(async () => {
-            setDrawer(null);
-            await Promise.all([refreshEvents(), refreshTasks()]);
-            notify("Event deleted");
+          .then(() => {
+            if (scope !== "all") return refreshEvents();
+            return undefined;
+          })
+          .catch((err) => {
+            setEvents(prevEvents);
+            notify(err instanceof Error ? err.message : "Failed to delete event");
           });
       }
     };
@@ -451,10 +625,17 @@ export function App() {
     if (task.linked_events.length > 0) {
       setPendingDelete({ kind: "task", task });
     } else {
-      void api.deleteTask(task.id, false).then(async () => {
-        setDrawer(null);
-        await Promise.all([refreshTasks(), refreshEvents()]);
-        notify("Task deleted");
+      const prevTasks = allTasks;
+      setDrawer(null);
+      setAllTasks((cur) => {
+        const next = cur.filter((t) => t.id !== task.id);
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+      notify("Task deleted");
+      void api.deleteTask(task.id, false).catch((err) => {
+        setAllTasks(prevTasks);
+        notify(err instanceof Error ? err.message : "Failed to delete task");
       });
     }
   }
@@ -544,6 +725,17 @@ export function App() {
             onRefreshAll={async () => {
               await Promise.all([refreshTasks(), refreshEvents()]);
             }}
+            onOptimisticTaskPatch={optimisticPatchTask}
+            onOptimisticTaskCreate={(temp) => setAllTasks((cur) => [temp, ...cur])}
+            onOptimisticTaskReplace={(tempId, real) =>
+              setAllTasks((cur) => {
+                const next = real
+                  ? cur.map((t) => (t.id === tempId ? real : t))
+                  : cur.filter((t) => t.id !== tempId);
+                saveSnapshot({ tasks: next });
+                return next;
+              })
+            }
             onSelectTask={(task) => setDrawer({ kind: "task", task })}
             onToggleTaskDone={handleToggleTaskDone}
             onToggleFavorite={handleToggleFavorite}
@@ -634,10 +826,26 @@ export function App() {
             notify("Link removed");
           }}
           onSaveTask={async (task, updates) => {
-            await api.updateTask(task.id, updates);
             setDrawer(null);
-            await Promise.all([refreshTasks(), refreshEvents()]);
-            notify("Task saved");
+            const nextDue = updates.due_date === "" ? null : updates.due_date;
+            await optimisticPatchTask(
+              task.id,
+              {
+                title: updates.title,
+                description: updates.description || null,
+                project_id: updates.project_id,
+                priority: updates.priority,
+                due_date: nextDue,
+                hex_color: updates.hex_color || null,
+                done: updates.done,
+                is_favorite: updates.is_favorite,
+                repeat_after: updates.repeat_after,
+                repeat_mode: updates.repeat_mode,
+                estimate_minutes: updates.estimate_minutes || null,
+              },
+              () => api.updateTask(task.id, updates),
+              "Task saved",
+            );
           }}
           onSelectTaskById={(taskId) => {
             const target = allTasks.find((t) => t.id === taskId);
@@ -694,14 +902,24 @@ export function App() {
           colorRow={{
             selectedHex: contextMenu.event.color_hex,
             onSelect: (hex) => {
+              const targetEvent = contextMenu.event;
+              const prevEvents = events;
+              setEvents((cur) => {
+                const next = cur.map((item) =>
+                  item.uid === targetEvent.uid ? { ...item, color_hex: hex } : item,
+                );
+                saveSnapshot({ events: next });
+                return next;
+              });
+              notify("Color updated");
               void api
-                .updateEvent(contextMenu.event.uid, {
-                  calendar_id: contextMenu.event.calendar_id,
+                .updateEvent(targetEvent.uid, {
+                  calendar_id: targetEvent.calendar_id,
                   color_hex: hex,
                 })
-                .then(async () => {
-                  await refreshEvents();
-                  notify("Color updated");
+                .catch((err) => {
+                  setEvents(prevEvents);
+                  notify(err instanceof Error ? err.message : "Failed to update color");
                 });
             },
           }}
@@ -763,18 +981,21 @@ export function App() {
           colorRow={{
             selectedHex: contextMenu.task.hex_color,
             onSelect: (hex) => {
-              void api
-                .updateTask(contextMenu.task.id, { hex_color: hex })
-                .then(async () => {
-                  await refreshTasks();
-                  notify("Task color updated");
-                });
+              void optimisticPatchTask(
+                contextMenu.task.id,
+                { hex_color: hex },
+                () => api.updateTask(contextMenu.task.id, { hex_color: hex }),
+                "Task color updated",
+              );
             },
             onClear: contextMenu.task.hex_color
               ? () => {
-                  void api
-                    .updateTask(contextMenu.task.id, { hex_color: "" })
-                    .then(() => refreshTasks());
+                  void optimisticPatchTask(
+                    contextMenu.task.id,
+                    { hex_color: null },
+                    () => api.updateTask(contextMenu.task.id, { hex_color: "" }),
+                    "Task color cleared",
+                  );
                 }
               : undefined,
           }}
@@ -785,12 +1006,12 @@ export function App() {
               id: `proj-${p.id}`,
               label: p.title,
               onSelect: () => {
-                void api
-                  .updateTask(contextMenu.task.id, { project_id: p.id })
-                  .then(async () => {
-                    await refreshTasks();
-                    notify(`Moved to ${p.title}`);
-                  });
+                void optimisticPatchTask(
+                  contextMenu.task.id,
+                  { project_id: p.id },
+                  () => api.updateTask(contextMenu.task.id, { project_id: p.id }),
+                  `Moved to ${p.title}`,
+                );
               },
             }))}
         />

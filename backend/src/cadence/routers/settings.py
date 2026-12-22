@@ -7,14 +7,26 @@ from fastapi import APIRouter, Depends
 from cadence.auth import require_ui_auth
 from cadence.config import Settings, get_settings
 from cadence.db import OverlayDB
-from cadence.deps import get_db
+from cadence.deps import get_db, get_sync
 from cadence.models import SettingsPayload
+from cadence.sync_service import SyncService
 
 router = APIRouter(
     prefix="/api/settings",
     tags=["settings"],
     dependencies=[Depends(require_ui_auth)],
 )
+
+sync_router = APIRouter(
+    prefix="/api/sync",
+    tags=["sync"],
+    dependencies=[Depends(require_ui_auth)],
+)
+
+
+@sync_router.post("")
+async def force_sync(sync: SyncService = Depends(get_sync)):
+    return await sync.force_sync()
 
 
 def _merge_defaults(stored: dict, settings: Settings) -> dict:

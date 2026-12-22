@@ -50,6 +50,14 @@ interface TasksViewProps {
   taskViewMode: "tree" | "flat";
   onChangeTaskViewMode: (next: "tree" | "flat") => void;
   onRefreshAll: () => Promise<void>;
+  onOptimisticTaskPatch: (
+    taskId: number,
+    patch: Partial<TaskItem>,
+    request: () => Promise<unknown>,
+    successMsg?: string,
+  ) => Promise<void>;
+  onOptimisticTaskCreate: (temp: TaskItem) => void;
+  onOptimisticTaskReplace: (tempId: number, real: TaskItem | null) => void;
   onSelectTask: (task: TaskItem) => void;
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onToggleFavorite: (task: TaskItem) => Promise<void>;
@@ -76,6 +84,9 @@ export function TasksView({
   taskViewMode,
   onChangeTaskViewMode,
   onRefreshAll,
+  onOptimisticTaskPatch,
+  onOptimisticTaskCreate,
+  onOptimisticTaskReplace,
   onSelectTask,
   onToggleTaskDone,
   onToggleFavorite,
@@ -138,7 +149,7 @@ export function TasksView({
 
   useEffect(() => {
     void refreshKanban();
-  }, [refreshKanban, tasks]);
+  }, [refreshKanban]);
 
   const counts = useMemo(() => {
     const open = tasks.filter((t) => !t.done);
@@ -300,15 +311,49 @@ export function TasksView({
     const trimmed = quickTitle.trim();
     if (!trimmed) return;
     setQuickTitle("");
-    await api.createTask({
+    const tempId = -Date.now();
+    const due = navMode.kind === "smart" && navMode.key === "today" ? today : null;
+    const isFav = navMode.kind === "smart" && navMode.key === "favorites";
+    const lblItems =
+      navMode.kind === "label" ? labels.filter((l) => l.id === navMode.labelId) : [];
+    const targetProject = activeProjectId ?? inboxProject?.id ?? 1;
+    onOptimisticTaskCreate({
+      id: tempId,
       title: trimmed,
-      project_id: activeProjectId,
-      due_date: navMode.kind === "smart" && navMode.key === "today" ? today : null,
-      is_favorite: navMode.kind === "smart" && navMode.key === "favorites",
-      label_ids: navMode.kind === "label" ? [navMode.labelId] : undefined,
+      description: null,
+      done: false,
+      project_id: targetProject,
+      priority: 0,
+      due_date: due,
+      hex_color: null,
+      is_favorite: isFav,
+      repeat_after: 0,
+      repeat_mode: 0,
+      bucket_id: 0,
+      estimate_minutes: null,
+      parent_task_id: null,
+      parent_task_title: null,
+      created: new Date().toISOString(),
+      labels: lblItems.map((l) => l.title),
+      label_items: lblItems,
+      subtasks: [],
+      linked_events: [],
     });
-    await onRefreshAll();
     notify("Task added");
+    try {
+      const created = await api.createTask({
+        title: trimmed,
+        project_id: activeProjectId,
+        due_date: due,
+        is_favorite: isFav,
+        label_ids: navMode.kind === "label" ? [navMode.labelId] : undefined,
+      });
+      onOptimisticTaskReplace(tempId, created);
+      if (layout === "kanban" && activeProjectId) void refreshKanban();
+    } catch (err) {
+      onOptimisticTaskReplace(tempId, null);
+      notify(err instanceof Error ? err.message : "Failed to add task");
+    }
   }
 
   async function handleCreateProject(e: FormEvent) {
@@ -367,7 +412,7 @@ export function TasksView({
     const taskId = draggedTaskId;
     setDraggedTaskId(null);
 
-    // Optimistic update on local kanbanMap
+    const prevMap = kanbanMap;
     setKanbanMap((prev) => {
       const next: Record<string, number[]> = {};
       for (const [k, ids] of Object.entries(prev)) {
@@ -378,12 +423,25 @@ export function TasksView({
       return next;
     });
 
-    await api.updateTask(taskId, {
-      bucket_id: bucket.id,
-      done: bucket.is_done_bucket ? true : undefined,
-    });
-    await Promise.all([onRefreshAll(), refreshKanban()]);
-    notify(`Moved to ${bucket.title}`);
+    await onOptimisticTaskPatch(
+      taskId,
+      {
+        bucket_id: bucket.id,
+        ...(bucket.is_done_bucket ? { done: true } : {}),
+      },
+      async () => {
+        try {
+          await api.updateTask(taskId, {
+            bucket_id: bucket.id,
+            done: bucket.is_done_bucket ? true : undefined,
+          });
+        } catch (err) {
+          setKanbanMap(prevMap);
+          throw err;
+        }
+      },
+      `Moved to ${bucket.title}`,
+    );
   }
 
   async function handleDropOnProject(project: ProjectInfo) {
@@ -393,9 +451,12 @@ export function TasksView({
     setDraggedTaskId(null);
     const task = tasks.find((t) => t.id === taskId);
     if (!task || task.project_id === project.id) return;
-    await api.updateTask(taskId, { project_id: project.id });
-    await onRefreshAll();
-    notify(`Moved to ${project.title}`);
+    await onOptimisticTaskPatch(
+      taskId,
+      { project_id: project.id },
+      () => api.updateTask(taskId, { project_id: project.id }),
+      `Moved to ${project.title}`,
+    );
   }
 
   return (

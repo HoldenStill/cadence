@@ -53,6 +53,15 @@ export const api = {
     }),
   logout: () => req<{ authenticated: boolean }>("/api/auth/logout", { method: "POST" }),
 
+  forceSync: () =>
+    req<{
+      calendars_refreshed: number;
+      links_pruned: number;
+      metadata_pruned: number;
+      task_links_pruned: number;
+      duration_ms: number;
+    }>("/api/sync", { method: "POST" }),
+
   getSettings: () => req<UISettings>("/api/settings"),
   updateSettings: (updates: Partial<UISettings>) =>
     req<UISettings>("/api/settings", { method: "PATCH", body: JSON.stringify(updates) }),
@@ -73,8 +82,12 @@ export const api = {
       method: "DELETE",
     }),
 
-  listEvents: (start: string, end: string, calendarIds?: string[]) => {
-    const params = new URLSearchParams({ start, end });
+  listEvents: (start: string, end: string, calendarIds?: string[], cleanup = false) => {
+    const params = new URLSearchParams({
+      start,
+      end,
+      cleanup: cleanup ? "true" : "false",
+    });
     if (calendarIds && calendarIds.length > 0) {
       params.set("calendar_ids", calendarIds.join(","));
     }

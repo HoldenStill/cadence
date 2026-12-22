@@ -104,6 +104,21 @@ class VikunjaClient:
     def __init__(self, base_url: str, api_token: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_token = api_token
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=10.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                headers=self._headers(),
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -114,9 +129,8 @@ class VikunjaClient:
 
     async def ping(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(f"{self.base_url}/info")
-                return resp.status_code == 200
+            resp = await self._get_client().get(f"{self.base_url}/info", timeout=5.0)
+            return resp.status_code == 200
         except Exception:
             return False
 
@@ -124,25 +138,20 @@ class VikunjaClient:
     # Projects
     # ------------------------------------------------------------------
     async def list_projects(self, include_archived: bool = False) -> list[dict[str, Any]]:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"{self.base_url}/projects", headers=self._headers())
-            resp.raise_for_status()
-            items = resp.json() or []
+        resp = await self._get_client().get(f"{self.base_url}/projects")
+        resp.raise_for_status()
+        items = resp.json() or []
         mapped = [_map_project(p) for p in items if int(p.get("id", 0)) > 0]
         if not include_archived:
             mapped = [p for p in mapped if not p["is_archived"]]
         return mapped
 
     async def get_project(self, project_id: int) -> dict[str, Any] | None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/projects/{project_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            return _map_project(resp.json())
+        resp = await self._get_client().get(f"{self.base_url}/projects/{project_id}")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return _map_project(resp.json())
 
     async def create_project(
         self,
@@ -156,14 +165,9 @@ class VikunjaClient:
             payload["hex_color"] = hex_color.lstrip("#")
         if description is not None:
             payload["description"] = description
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/projects",
-                headers=self._headers(),
-                json=payload,
-            )
-            resp.raise_for_status()
-            return _map_project(resp.json())
+        resp = await self._get_client().put(f"{self.base_url}/projects", json=payload)
+        resp.raise_for_status()
+        return _map_project(resp.json())
 
     async def update_project(
         self,
@@ -186,25 +190,16 @@ class VikunjaClient:
             payload["is_archived"] = is_archived
         if is_favorite is not None:
             payload["is_favorite"] = is_favorite
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/projects/{project_id}",
-                headers=self._headers(),
-                json=payload,
-            )
-            resp.raise_for_status()
-            return _map_project(resp.json())
+        resp = await self._get_client().post(f"{self.base_url}/projects/{project_id}", json=payload)
+        resp.raise_for_status()
+        return _map_project(resp.json())
 
     async def delete_project(self, project_id: int) -> bool:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.delete(
-                f"{self.base_url}/projects/{project_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code == 404:
-                return False
-            resp.raise_for_status()
-            return True
+        resp = await self._get_client().delete(f"{self.base_url}/projects/{project_id}")
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True
 
     async def get_default_project_id(self) -> int:
         projects = await self.list_projects()
@@ -219,13 +214,9 @@ class VikunjaClient:
     # Kanban Views & Buckets
     # ------------------------------------------------------------------
     async def get_kanban_view(self, project_id: int) -> dict[str, Any] | None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/projects/{project_id}/views",
-                headers=self._headers(),
-            )
-            resp.raise_for_status()
-            views = resp.json() or []
+        resp = await self._get_client().get(f"{self.base_url}/projects/{project_id}/views")
+        resp.raise_for_status()
+        views = resp.json() or []
         for v in views:
             if isinstance(v, dict) and v.get("view_kind") == "kanban":
                 return v
@@ -237,13 +228,11 @@ class VikunjaClient:
             return []
         view_id = int(view["id"])
         done_bucket_id = int(view.get("done_bucket_id") or 0)
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets",
-                headers=self._headers(),
-            )
-            resp.raise_for_status()
-            buckets = resp.json() or []
+        resp = await self._get_client().get(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets"
+        )
+        resp.raise_for_status()
+        buckets = resp.json() or []
         return [
             {
                 "id": int(b["id"]),
@@ -260,14 +249,12 @@ class VikunjaClient:
         if not view:
             raise ValueError(f"Project {project_id} has no Kanban view")
         view_id = int(view["id"])
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets",
-                headers=self._headers(),
-                json={"title": title},
-            )
-            resp.raise_for_status()
-            b = resp.json()
+        resp = await self._get_client().put(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets",
+            json={"title": title},
+        )
+        resp.raise_for_status()
+        b = resp.json()
         return {
             "id": int(b["id"]),
             "title": b.get("title", ""),
@@ -283,14 +270,12 @@ class VikunjaClient:
         bucket_id: int,
         task_id: int,
     ) -> None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets/{bucket_id}/tasks",
-                headers=self._headers(),
-                json={"task_id": task_id},
-            )
-            if resp.status_code not in (200, 201, 204):
-                resp.raise_for_status()
+        resp = await self._get_client().post(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets/{bucket_id}/tasks",
+            json={"task_id": task_id},
+        )
+        if resp.status_code not in (200, 201, 204):
+            resp.raise_for_status()
 
     async def get_kanban_bucket_map(self, project_id: int) -> dict[str, list[int]]:
         """Return {bucket_id_str: [task_id, ...]} from Vikunja's real Kanban view endpoint."""
@@ -298,14 +283,12 @@ class VikunjaClient:
         if not view:
             return {}
         view_id = int(view["id"])
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
-                headers=self._headers(),
-                params={"per_page": 200},
-            )
-            resp.raise_for_status()
-            buckets = resp.json() or []
+        resp = await self._get_client().get(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
+            params={"per_page": 200},
+        )
+        resp.raise_for_status()
+        buckets = resp.json() or []
         result: dict[str, list[int]] = {}
         if isinstance(buckets, list):
             for b in buckets:
@@ -321,21 +304,18 @@ class VikunjaClient:
     # Labels
     # ------------------------------------------------------------------
     async def list_labels(self) -> list[dict[str, Any]]:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"{self.base_url}/labels", headers=self._headers())
-            resp.raise_for_status()
-            items = resp.json() or []
+        resp = await self._get_client().get(f"{self.base_url}/labels")
+        resp.raise_for_status()
+        items = resp.json() or []
         return [_map_label(lbl) for lbl in items if isinstance(lbl, dict) and lbl.get("id")]
 
     async def create_label(self, title: str, hex_color: str = "#5B8DEF") -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/labels",
-                headers=self._headers(),
-                json={"title": title, "hex_color": hex_color.lstrip("#")},
-            )
-            resp.raise_for_status()
-            return _map_label(resp.json())
+        resp = await self._get_client().put(
+            f"{self.base_url}/labels",
+            json={"title": title, "hex_color": hex_color.lstrip("#")},
+        )
+        resp.raise_for_status()
+        return _map_label(resp.json())
 
     async def update_label(
         self,
@@ -349,44 +329,29 @@ class VikunjaClient:
             payload["title"] = title
         if hex_color is not None:
             payload["hex_color"] = hex_color.lstrip("#")
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/labels/{label_id}",
-                headers=self._headers(),
-                json=payload,
-            )
-            resp.raise_for_status()
-            return _map_label(resp.json())
+        resp = await self._get_client().post(f"{self.base_url}/labels/{label_id}", json=payload)
+        resp.raise_for_status()
+        return _map_label(resp.json())
 
     async def delete_label(self, label_id: int) -> bool:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.delete(
-                f"{self.base_url}/labels/{label_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code == 404:
-                return False
-            resp.raise_for_status()
-            return True
+        resp = await self._get_client().delete(f"{self.base_url}/labels/{label_id}")
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True
 
     async def attach_label(self, task_id: int, label_id: int) -> None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/tasks/{task_id}/labels",
-                headers=self._headers(),
-                json={"label_id": label_id},
-            )
-            if resp.status_code not in (200, 201, 204):
-                resp.raise_for_status()
+        resp = await self._get_client().put(
+            f"{self.base_url}/tasks/{task_id}/labels",
+            json={"label_id": label_id},
+        )
+        if resp.status_code not in (200, 201, 204):
+            resp.raise_for_status()
 
     async def detach_label(self, task_id: int, label_id: int) -> None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.delete(
-                f"{self.base_url}/tasks/{task_id}/labels/{label_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code not in (200, 204, 404):
-                resp.raise_for_status()
+        resp = await self._get_client().delete(f"{self.base_url}/tasks/{task_id}/labels/{label_id}")
+        if resp.status_code not in (200, 204, 404):
+            resp.raise_for_status()
 
     # ------------------------------------------------------------------
     # Tasks & Subtasks
@@ -409,26 +374,17 @@ class VikunjaClient:
         if filters:
             params["filter"] = " && ".join(filters)
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/tasks",
-                headers=self._headers(),
-                params=params,
-            )
-            resp.raise_for_status()
-            items = resp.json() or []
+        resp = await self._get_client().get(f"{self.base_url}/tasks", params=params)
+        resp.raise_for_status()
+        items = resp.json() or []
         return [_map_task(t) for t in items]
 
     async def get_task(self, task_id: int) -> dict[str, Any] | None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{self.base_url}/tasks/{task_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            return _map_task(resp.json())
+        resp = await self._get_client().get(f"{self.base_url}/tasks/{task_id}")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return _map_task(resp.json())
 
     async def create_task(
         self,
@@ -463,14 +419,9 @@ class VikunjaClient:
             payload["repeat_mode"] = repeat_mode
 
         # Vikunja v1 API uses PUT to CREATE
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/projects/{pid}/tasks",
-                headers=self._headers(),
-                json=payload,
-            )
-            resp.raise_for_status()
-            created = _map_task(resp.json())
+        resp = await self._get_client().put(f"{self.base_url}/projects/{pid}/tasks", json=payload)
+        resp.raise_for_status()
+        created = _map_task(resp.json())
 
         if label_ids:
             for lid in label_ids:
@@ -495,13 +446,11 @@ class VikunjaClient:
             hex_color=parent.get("hex_color"),
             due_date=parent.get("due_date"),
         )
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
-                f"{self.base_url}/tasks/{parent_task_id}/relations",
-                headers=self._headers(),
-                json={"other_task_id": child["id"], "relation_kind": "subtask"},
-            )
-            resp.raise_for_status()
+        resp = await self._get_client().put(
+            f"{self.base_url}/tasks/{parent_task_id}/relations",
+            json={"other_task_id": child["id"], "relation_kind": "subtask"},
+        )
+        resp.raise_for_status()
         return {
             "id": child["id"],
             "title": child["title"],
@@ -567,22 +516,13 @@ class VikunjaClient:
             payload["bucket_id"] = bucket_id
 
         # Vikunja v1 API uses POST to UPDATE
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/tasks/{task_id}",
-                headers=self._headers(),
-                json=payload,
-            )
-            resp.raise_for_status()
-            return _map_task(resp.json())
+        resp = await self._get_client().post(f"{self.base_url}/tasks/{task_id}", json=payload)
+        resp.raise_for_status()
+        return _map_task(resp.json())
 
     async def delete_task(self, task_id: int) -> bool:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.delete(
-                f"{self.base_url}/tasks/{task_id}",
-                headers=self._headers(),
-            )
-            if resp.status_code == 404:
-                return False
-            resp.raise_for_status()
-            return True
+        resp = await self._get_client().delete(f"{self.base_url}/tasks/{task_id}")
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True

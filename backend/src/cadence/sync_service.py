@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import time as time_mod
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from cadence.caldav_client import CalDAVClient
 from cadence.db import OverlayDB
-from cadence.recurrence import parse_dt
+from cadence.recurrence import expand_calendar_events, parse_dt
 from cadence.vikunja_client import VikunjaClient
 
 
@@ -36,16 +38,17 @@ class SyncService:
         self.caldav = caldav
         self.vikunja = vikunja
         self.default_tz = default_tz
+        self._last_cleanup_ts = 0.0
 
     async def get_effective_timezone(self) -> str:
         settings = self.db.get_all_settings()
         return settings.get("timezone") or self.default_tz
 
-    async def cleanup_orphans(self) -> dict[str, int]:
+    async def cleanup_orphans(self, force_refresh: bool = True) -> dict[str, int]:
         """Lazy orphan cleanup: prune links/metadata whose upstream UID or task ID is gone."""
         result = {"links_pruned": 0, "metadata_pruned": 0, "task_links_pruned": 0}
         try:
-            valid_uids = await self.caldav.get_all_cached_uids()
+            valid_uids = await self.caldav.get_all_cached_uids(force_refresh=force_refresh)
             event_stats = self.db.prune_orphaned_events(valid_uids)
             result["links_pruned"] = event_stats["links_pruned"]
             result["metadata_pruned"] = event_stats["metadata_pruned"]
@@ -57,7 +60,32 @@ class SyncService:
             result["task_links_pruned"] = self.db.prune_orphaned_tasks(valid_ids)
         except Exception:
             pass
+        self._last_cleanup_ts = time_mod.monotonic()
         return result
+
+    async def force_sync(self) -> dict[str, Any]:
+        """Explicit full sync: refresh calendar CTags, prune orphans, return timing stats."""
+        started = time_mod.monotonic()
+        cals = await self.caldav.list_calendars(force_refresh=True)
+        all_uids: set[str] = set()
+        for cal in cals:
+            events_map = await asyncio.to_thread(self.caldav._get_cached_events_map_sync, cal)
+            all_uids.update(events_map.keys())
+        event_stats = self.db.prune_orphaned_events(all_uids)
+        task_links_pruned = 0
+        try:
+            tasks = await self.vikunja.list_tasks(include_done=True)
+            task_links_pruned = self.db.prune_orphaned_tasks({t["id"] for t in tasks})
+        except Exception:
+            pass
+        self._last_cleanup_ts = time_mod.monotonic()
+        return {
+            "calendars_refreshed": len(cals),
+            "links_pruned": event_stats["links_pruned"],
+            "metadata_pruned": event_stats["metadata_pruned"],
+            "task_links_pruned": task_links_pruned,
+            "duration_ms": int((time_mod.monotonic() - started) * 1000),
+        }
 
     async def list_enriched_events(
         self,
@@ -75,24 +103,54 @@ class SyncService:
         if not isinstance(range_end, datetime):
             range_end = datetime.combine(range_end, time.max, tzinfo=tz)
 
-        if run_orphan_cleanup:
-            await self.cleanup_orphans()
-
-        events = await self.caldav.list_events(
-            range_start=range_start,
-            range_end=range_end,
-            calendar_ids=calendar_ids,
-            target_tz=tz_name,
+        # Single PROPFIND Depth: 1 discovers all calendars + CTags once
+        all_cals = await self.caldav.list_calendars(force_refresh=run_orphan_cleanup)
+        allowed = set(calendar_ids) if calendar_ids is not None else None
+        target_cals = (
+            [c for c in all_cals if c["id"] in allowed] if allowed is not None else all_cals
         )
+
+        # Fetch cached/updated raw ICS maps once for both expansion and orphan check
+        all_uids: set[str] = set()
+        events: list[dict[str, Any]] = []
+        cal_to_scan = all_cals if run_orphan_cleanup else target_cals
+        for cal in cal_to_scan:
+            events_map = await asyncio.to_thread(self.caldav._get_cached_events_map_sync, cal)
+            all_uids.update(events_map.keys())
+            if allowed is None or cal["id"] in allowed:
+                items = expand_calendar_events(
+                    list(events_map.values()), range_start, range_end, tz_name
+                )
+                for item in items:
+                    item["calendar_id"] = cal["id"]
+                    item["calendar_color"] = cal.get("color_hex")
+                events.extend(items)
+        events.sort(key=lambda x: x["start"])
+
         all_meta = self.db.get_all_event_metadata()
         all_links = self.db.list_links()
         tasks_by_id: dict[int, dict[str, Any]] = {}
-        if all_links:
+        tasks_loaded = False
+        if all_links or run_orphan_cleanup:
             try:
                 all_tasks = await self.vikunja.list_tasks(include_done=True)
                 tasks_by_id = {t["id"]: t for t in all_tasks}
+                tasks_loaded = True
             except Exception:
                 pass
+
+        # Prune orphans against the already-fetched sets (zero extra network calls!)
+        should_prune = run_orphan_cleanup or (
+            calendar_ids is None and time_mod.monotonic() - self._last_cleanup_ts > 300
+        )
+        if should_prune and all_cals and calendar_ids is None:
+            self.db.prune_orphaned_events(all_uids)
+            if tasks_loaded:
+                self.db.prune_orphaned_tasks(set(tasks_by_id.keys()))
+            self._last_cleanup_ts = time_mod.monotonic()
+            # Re-read overlay tables only if we actually pruned
+            all_meta = self.db.get_all_event_metadata()
+            all_links = self.db.list_links()
 
         links_by_uid: dict[str, list[dict[str, Any]]] = {}
         for link in all_links:
@@ -159,36 +217,8 @@ class SyncService:
         for link in all_links:
             links_by_task.setdefault(link["vikunja_task_id"], []).append(link)
 
-        # Look up cached event titles/starts cheaply without extra network calls if possible
-        event_summary_cache: dict[str, dict[str, Any]] = {}
-        cals = await self.caldav.list_calendars()
-        for cal in cals:
-            cached = self.db.get_cache_entry(cal["url"])
-            if not cached:
-                continue
-            import json
-
-            from icalendar import Calendar
-
-            try:
-                raw_map = json.loads(cached["events_json"])
-            except Exception:
-                continue
-            for uid, raw_ics in raw_map.items():
-                try:
-                    parsed = Calendar.from_ical(raw_ics)
-                    for comp in parsed.walk("VEVENT"):
-                        if comp.get("RECURRENCE-ID") is None:
-                            dt_s = comp.get("DTSTART")
-                            dt_e = comp.get("DTEND")
-                            event_summary_cache[uid] = {
-                                "title": str(comp.get("SUMMARY", "")),
-                                "start": dt_s.dt.isoformat() if dt_s else None,
-                                "end": dt_e.dt.isoformat() if dt_e else None,
-                            }
-                            break
-                except Exception:
-                    continue
+        # Zero-network lookup from in-memory / SQLite event summary cache
+        event_summary_cache = self.caldav.get_cached_event_summaries() if all_links else {}
 
         result: list[dict[str, Any]] = []
         task_meta_map = self.db.get_all_task_metadata()
