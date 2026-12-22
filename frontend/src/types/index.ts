@@ -125,6 +125,26 @@ export interface UISettings {
   hidden_calendars: string[];
 }
 
+export type SharePrivacy = "full" | "busy";
+export type ShareCalendarPrivacy = "inherit" | "full" | "busy";
+
+export interface ShareFeedCalendarItem {
+  calendar_id: string;
+  privacy: ShareCalendarPrivacy;
+}
+
+export interface ShareFeedItem {
+  id: number;
+  token: string;
+  name: string;
+  color_hex: string | null;
+  default_privacy: SharePrivacy;
+  calendars: ShareFeedCalendarItem[];
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export const EVENT_PALETTE = [
   { name: "Cobalt", hex: "#5B8DEF" },
   { name: "Teal", hex: "#2EA89E" },

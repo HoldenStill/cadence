@@ -51,6 +51,18 @@ CREATE TABLE IF NOT EXISTS task_metadata (
     estimate_minutes INTEGER,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS share_feeds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    color_hex TEXT,
+    default_privacy TEXT NOT NULL CHECK (default_privacy IN ('full', 'busy')) DEFAULT 'full',
+    calendars_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 """
 
 
@@ -245,6 +257,99 @@ class OverlayDB:
                 (task_id,),
             ).fetchone()
             return dict(row)
+
+    # ------------------------------------------------------------------
+    # share_feeds (dynamic read-only consolidated .ics capability feeds)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_share_feed(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "token": row["token"],
+            "name": row["name"],
+            "color_hex": row["color_hex"],
+            "default_privacy": row["default_privacy"],
+            "calendars": json.loads(row["calendars_json"] or "[]"),
+            "enabled": bool(row["enabled"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_share_feeds(self) -> list[dict[str, Any]]:
+        with self.connection() as conn:
+            rows = conn.execute("SELECT * FROM share_feeds ORDER BY id ASC").fetchall()
+            return [self._row_to_share_feed(r) for r in rows]
+
+    def get_share_feed(self, feed_id: int) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute("SELECT * FROM share_feeds WHERE id = ?", (feed_id,)).fetchone()
+            return self._row_to_share_feed(row) if row else None
+
+    def get_share_feed_by_token(self, token: str) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute("SELECT * FROM share_feeds WHERE token = ?", (token,)).fetchone()
+            return self._row_to_share_feed(row) if row else None
+
+    def create_share_feed(
+        self,
+        *,
+        token: str,
+        name: str,
+        color_hex: str | None,
+        default_privacy: str,
+        calendars: list[dict[str, str]],
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "INSERT INTO share_feeds "
+                "(token, name, color_hex, default_privacy, calendars_json, enabled) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (token, name, color_hex, default_privacy, json.dumps(calendars), int(enabled)),
+            )
+            row = conn.execute(
+                "SELECT * FROM share_feeds WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return self._row_to_share_feed(row)
+
+    def update_share_feed(
+        self,
+        feed_id: int,
+        *,
+        name: str | None = None,
+        color_hex: str | None = None,
+        default_privacy: str | None = None,
+        calendars: list[dict[str, str]] | None = None,
+        enabled: bool | None = None,
+        token: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            existing = conn.execute("SELECT * FROM share_feeds WHERE id = ?", (feed_id,)).fetchone()
+            if not existing:
+                return None
+            new_name = name if name is not None else existing["name"]
+            new_color = color_hex if color_hex is not None else existing["color_hex"]
+            new_privacy = (
+                default_privacy if default_privacy is not None else existing["default_privacy"]
+            )
+            new_cals = (
+                json.dumps(calendars) if calendars is not None else existing["calendars_json"]
+            )
+            new_enabled = int(enabled) if enabled is not None else existing["enabled"]
+            new_token = token if token is not None else existing["token"]
+            conn.execute(
+                "UPDATE share_feeds SET token = ?, name = ?, color_hex = ?, "
+                "default_privacy = ?, calendars_json = ?, enabled = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+                (new_token, new_name, new_color, new_privacy, new_cals, new_enabled, feed_id),
+            )
+            row = conn.execute("SELECT * FROM share_feeds WHERE id = ?", (feed_id,)).fetchone()
+            return self._row_to_share_feed(row)
+
+    def delete_share_feed(self, feed_id: int) -> bool:
+        with self.connection() as conn:
+            cur = conn.execute("DELETE FROM share_feeds WHERE id = ?", (feed_id,))
+            return cur.rowcount > 0
 
     def prune_orphaned_events(self, valid_event_uids: set[str]) -> dict[str, int]:
         """Remove links and metadata referencing events no longer in Radicale."""

@@ -9,6 +9,7 @@ import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDra
 import { LoginScreen } from "./components/LoginScreen";
 import { ScopeDialog } from "./components/ScopeDialog";
 import { SettingsModal } from "./components/SettingsModal";
+import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
@@ -57,6 +58,7 @@ export function App() {
   const [drawer, setDrawer] = useState<DrawerSelection | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showShares, setShowShares] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [pendingScope, setPendingScope] = useState<{
@@ -197,6 +199,7 @@ export function App() {
       if (e.key === "Escape") {
         setShowCommand(false);
         setShowSettings(false);
+        setShowShares(false);
         setPendingScope(null);
         setPendingDelete(null);
         setDrawer(null);
@@ -537,6 +540,10 @@ export function App() {
         <SettingsModal
           settings={settings}
           onUpdate={(u) => void updateSettings(u)}
+          onOpenShares={() => {
+            setShowSettings(false);
+            setShowShares(true);
+          }}
           onLogout={() => {
             void api.logout().then(() => {
               setShowSettings(false);
@@ -544,6 +551,14 @@ export function App() {
             });
           }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showShares && (
+        <ShareFeedsModal
+          calendars={calendars}
+          onClose={() => setShowShares(false)}
+          notify={notify}
         />
       )}
 

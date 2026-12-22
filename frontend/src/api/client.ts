@@ -5,6 +5,9 @@ import type {
   LabelItem,
   ProjectInfo,
   RecurrenceScope,
+  ShareFeedCalendarItem,
+  ShareFeedItem,
+  SharePrivacy,
   SubtaskItem,
   TaskItem,
   UISettings,
@@ -251,4 +254,35 @@ export const api = {
         link_type: "time_block",
       }),
     }),
+
+  // Dynamic read-only share feeds
+  listShares: () => req<ShareFeedItem[]>("/api/shares"),
+  createShare: (payload: {
+    name: string;
+    color_hex: string;
+    default_privacy: SharePrivacy;
+    calendars: ShareFeedCalendarItem[];
+  }) =>
+    req<ShareFeedItem>("/api/shares", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateShare: (
+    id: number,
+    payload: {
+      name?: string;
+      color_hex?: string;
+      default_privacy?: SharePrivacy;
+      calendars?: ShareFeedCalendarItem[];
+      enabled?: boolean;
+    },
+  ) =>
+    req<ShareFeedItem>(`/api/shares/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  regenerateShare: (id: number) =>
+    req<ShareFeedItem>(`/api/shares/${id}/regenerate`, { method: "POST" }),
+  deleteShare: (id: number) =>
+    req<{ deleted: boolean }>(`/api/shares/${id}`, { method: "DELETE" }),
 };

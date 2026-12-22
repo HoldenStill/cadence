@@ -247,3 +247,40 @@ class SettingsPayload(BaseModel):
     clock_format: Literal["12h", "24h"] | None = None
     week_start: Literal[0, 1] | None = None
     hidden_calendars: list[str] | None = None
+
+
+SharePrivacy = Literal["full", "busy"]
+ShareCalendarPrivacy = Literal["inherit", "full", "busy"]
+
+
+class ShareFeedCalendarItem(BaseModel):
+    calendar_id: str
+    privacy: ShareCalendarPrivacy = "inherit"
+
+
+class ShareFeedOut(BaseModel):
+    id: int
+    token: str
+    name: str
+    color_hex: str | None = None
+    default_privacy: SharePrivacy = "full"
+    calendars: list[ShareFeedCalendarItem] = Field(default_factory=list)
+    enabled: bool = True
+    created_at: str
+    updated_at: str
+
+
+class ShareFeedCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    color_hex: str | None = Field(default="#5B8DEF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    default_privacy: SharePrivacy = "full"
+    calendars: list[ShareFeedCalendarItem] = Field(default_factory=list)
+    enabled: bool = True
+
+
+class ShareFeedUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    default_privacy: SharePrivacy | None = None
+    calendars: list[ShareFeedCalendarItem] | None = None
+    enabled: bool | None = None

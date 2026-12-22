@@ -1,9 +1,10 @@
-import { X } from "lucide-react";
+import { Share2, X } from "lucide-react";
 import type { UISettings } from "../types";
 
 interface SettingsModalProps {
   settings: UISettings;
   onUpdate: (updates: Partial<UISettings>) => void;
+  onOpenShares: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
@@ -19,7 +20,13 @@ const COMMON_TIMEZONES = [
   "Asia/Tokyo",
 ];
 
-export function SettingsModal({ settings, onUpdate, onLogout, onClose }: SettingsModalProps) {
+export function SettingsModal({
+  settings,
+  onUpdate,
+  onOpenShares,
+  onLogout,
+  onClose,
+}: SettingsModalProps) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Settings">
@@ -80,6 +87,13 @@ export function SettingsModal({ settings, onUpdate, onLogout, onClose }: Setting
                 <option value="1">Monday</option>
               </select>
             </label>
+          </div>
+          <div className="field">
+            <span className="field-label">Calendar sharing</span>
+            <button type="button" className="btn" onClick={onOpenShares}>
+              <Share2 size={14} />
+              Manage shared read-only feeds
+            </button>
           </div>
         </div>
         <div className="modal-footer" style={{ justifyContent: "space-between" }}>

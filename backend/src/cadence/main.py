@@ -12,7 +12,7 @@ from cadence.auth import MCPBearerAuthMiddleware
 from cadence.caldav_client import CalDAVClient
 from cadence.config import get_settings
 from cadence.db import OverlayDB
-from cadence.routers import auth, calendars, events, links, tasks
+from cadence.routers import auth, calendars, events, links, shares, tasks
 from cadence.routers import settings as settings_router
 from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
@@ -105,6 +105,8 @@ def create_app() -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(links.router)
     app.include_router(settings_router.router)
+    app.include_router(shares.api_router)
+    app.include_router(shares.public_router)
 
     if mcp_app is not None:
         app.mount("/mcp", mcp_app)
@@ -117,7 +119,12 @@ def create_app() -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa_fallback(full_path: str):
-            if full_path.startswith("api/") or full_path == "mcp" or full_path.startswith("mcp/"):
+            if (
+                full_path.startswith("api/")
+                or full_path.startswith("share/")
+                or full_path == "mcp"
+                or full_path.startswith("mcp/")
+            ):
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
             candidate = (static_dir / full_path).resolve()
             if full_path and candidate.is_file() and static_dir.resolve() in candidate.parents:
