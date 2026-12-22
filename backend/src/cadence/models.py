@@ -247,11 +247,24 @@ class FreeSlot(BaseModel):
     duration_minutes: int
 
 
+ThemePreset = Literal["slate", "forest", "sand", "nord", "espresso", "rosewood"]
+MotionMode = Literal["system", "full", "reduced"]
+
+
 class SettingsPayload(BaseModel):
     theme: Literal["dark", "light"] | None = None
+    theme_preset: ThemePreset | None = None
+    custom_accent: str | None = Field(default=None, pattern=r"^(#[0-9A-Fa-f]{6})?$")
+    motion_mode: MotionMode | None = None
     timezone: str | None = None
+    force_timezone: bool | None = None
     clock_format: Literal["12h", "24h"] | None = None
     week_start: Literal[0, 1] | None = None
+    working_hours_start: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    working_hours_end: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    default_event_duration: int | None = Field(default=None, ge=15, le=240)
+    default_calendar_id: str | None = None
+    default_project_id: int | None = None
     task_view_mode: Literal["tree", "flat"] | None = None
     hidden_calendars: list[str] | None = None
 

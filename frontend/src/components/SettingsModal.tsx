@@ -1,113 +1,401 @@
-import { Share2, X } from "lucide-react";
-import type { UISettings } from "../types";
+import { useState } from "react";
+import { RefreshCw, Share2, Trash2, X } from "lucide-react";
+import {
+  THEME_PRESETS,
+  type CalendarInfo,
+  type MotionMode,
+  type ProjectInfo,
+  type UISettings,
+} from "../types";
 
 interface SettingsModalProps {
   settings: UISettings;
+  calendars: CalendarInfo[];
+  projects: ProjectInfo[];
   onUpdate: (updates: Partial<UISettings>) => void;
+  onSyncNow: () => Promise<void>;
+  onClearCache: () => void;
   onOpenShares: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
+
+type SettingsTab = "appearance" | "calendar" | "tasks" | "data" | "shortcuts";
 
 const COMMON_TIMEZONES = [
   "America/Chicago",
   "America/New_York",
   "America/Denver",
   "America/Los_Angeles",
+  "America/Phoenix",
   "UTC",
   "Europe/London",
   "Europe/Berlin",
   "Asia/Tokyo",
 ];
 
+const SHORTCUTS: [string, string][] = [
+  ["1 / 2", "Switch between Calendar and Tasks"],
+  ["D / W / M", "Day / Week / Month calendar view"],
+  ["T", "Jump to Today"],
+  ["[ / ]", "Previous / Next period"],
+  ["N", "New event"],
+  ["Cmd / Ctrl + K", "Open command palette"],
+  ["Esc", "Close inspector, menu, or modal"],
+];
+
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: "appearance", label: "Appearance" },
+  { id: "calendar", label: "Calendar" },
+  { id: "tasks", label: "Tasks" },
+  { id: "data", label: "Data & Sync" },
+  { id: "shortcuts", label: "Shortcuts" },
+];
+
 export function SettingsModal({
   settings,
+  calendars,
+  projects,
   onUpdate,
+  onSyncNow,
+  onClearCache,
   onOpenShares,
   onLogout,
   onClose,
 }: SettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>("appearance");
+  const [syncing, setSyncing] = useState(false);
+
+  async function handleSync() {
+    setSyncing(true);
+    try {
+      await onSyncNow();
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Settings">
+      <div
+        className="modal settings-modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Settings"
+      >
         <div className="modal-header">
           <span>Settings</span>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </div>
-        <div className="modal-body">
-          <label className="field">
-            <span className="field-label">Theme</span>
-            <select
-              className="select-compact"
-              value={settings.theme}
-              onChange={(e) => onUpdate({ theme: e.target.value as "dark" | "light" })}
-            >
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-            </select>
-          </label>
 
-          <label className="field">
-            <span className="field-label">Timezone</span>
-            <select
-              className="select-compact"
-              value={settings.timezone}
-              onChange={(e) => onUpdate({ timezone: e.target.value })}
+        <div className="settings-tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`settings-tab ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
             >
-              {COMMON_TIMEZONES.map((tz) => (
-                <option key={tz} value={tz}>
-                  {tz}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="field-row">
-            <label className="field">
-              <span className="field-label">Clock format</span>
-              <select
-                className="select-compact"
-                value={settings.clock_format}
-                onChange={(e) => onUpdate({ clock_format: e.target.value as "12h" | "24h" })}
-              >
-                <option value="12h">12-hour</option>
-                <option value="24h">24-hour</option>
-              </select>
-            </label>
-            <label className="field">
-              <span className="field-label">Week starts on</span>
-              <select
-                className="select-compact"
-                value={String(settings.week_start)}
-                onChange={(e) => onUpdate({ week_start: Number(e.target.value) as 0 | 1 })}
-              >
-                <option value="0">Sunday</option>
-                <option value="1">Monday</option>
-              </select>
-            </label>
-          </div>
-
-          <label className="field">
-            <span className="field-label">Subtask display</span>
-            <select
-              className="select-compact"
-              value={settings.task_view_mode}
-              onChange={(e) => onUpdate({ task_view_mode: e.target.value as "tree" | "flat" })}
-            >
-              <option value="tree">Tree view (nested subtasks)</option>
-              <option value="flat">Flat list</option>
-            </select>
-          </label>
-          <div className="field">
-            <span className="field-label">Calendar sharing</span>
-            <button type="button" className="btn" onClick={onOpenShares}>
-              <Share2 size={14} />
-              Manage shared read-only feeds
+              {t.label}
+              {tab === t.id && <span className="settings-tab-indicator" />}
             </button>
-          </div>
+          ))}
         </div>
+
+        <div className="modal-body" style={{ maxHeight: "62vh", overflowY: "auto" }}>
+          {tab === "appearance" && (
+            <>
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Mode</span>
+                  <div className="segmented" style={{ width: "100%" }}>
+                    <button
+                      type="button"
+                      style={{ flex: 1 }}
+                      className={settings.theme === "dark" ? "active" : ""}
+                      onClick={() => onUpdate({ theme: "dark" })}
+                    >
+                      Dark
+                    </button>
+                    <button
+                      type="button"
+                      style={{ flex: 1 }}
+                      className={settings.theme === "light" ? "active" : ""}
+                      onClick={() => onUpdate({ theme: "light" })}
+                    >
+                      Light
+                    </button>
+                  </div>
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Motion & animations</span>
+                  <select
+                    className="select-compact"
+                    value={settings.motion_mode}
+                    onChange={(e) => onUpdate({ motion_mode: e.target.value as MotionMode })}
+                  >
+                    <option value="system">System default</option>
+                    <option value="full">Full animations</option>
+                    <option value="reduced">Reduced</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Color preset</span>
+                <div className="preset-grid">
+                  {THEME_PRESETS.map((preset) => {
+                    const swatch = settings.theme === "dark" ? preset.darkSwatch : preset.lightSwatch;
+                    const selected = settings.theme_preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`preset-card ${selected ? "selected" : ""}`}
+                        onClick={() => onUpdate({ theme_preset: preset.id })}
+                      >
+                        <div className="preset-swatches">
+                          <span style={{ background: swatch[0] }} />
+                          <span style={{ background: swatch[1] }} />
+                          <span style={{ background: swatch[2] }} />
+                        </div>
+                        <span>{preset.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Custom accent color</span>
+                <div className="accent-row">
+                  <input
+                    type="color"
+                    className="color-input-native"
+                    aria-label="Custom accent color"
+                    value={settings.custom_accent || "#5b8def"}
+                    onChange={(e) => onUpdate({ custom_accent: e.target.value })}
+                  />
+                  <span className="settings-hint tabular" style={{ flex: 1 }}>
+                    {settings.custom_accent
+                      ? `Custom override: ${settings.custom_accent.toUpperCase()}`
+                      : "Using preset accent color"}
+                  </span>
+                  {settings.custom_accent && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => onUpdate({ custom_accent: "" })}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === "calendar" && (
+            <>
+              <label className="field">
+                <span className="field-label">Timezone</span>
+                <select
+                  className="select-compact"
+                  value={settings.timezone}
+                  onChange={(e) => onUpdate({ timezone: e.target.value })}
+                >
+                  {COMMON_TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="settings-toggle-row">
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>Force Cadence timezone</div>
+                  <div className="settings-hint">
+                    Fixes browsers that spoof UTC so calendar times match {settings.timezone}.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.force_timezone}
+                  onChange={(e) => onUpdate({ force_timezone: e.target.checked })}
+                />
+              </label>
+
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Clock format</span>
+                  <select
+                    className="select-compact"
+                    value={settings.clock_format}
+                    onChange={(e) => onUpdate({ clock_format: e.target.value as "12h" | "24h" })}
+                  >
+                    <option value="12h">12-hour</option>
+                    <option value="24h">24-hour</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Week starts on</span>
+                  <select
+                    className="select-compact"
+                    value={String(settings.week_start)}
+                    onChange={(e) => onUpdate({ week_start: Number(e.target.value) as 0 | 1 })}
+                  >
+                    <option value="0">Sunday</option>
+                    <option value="1">Monday</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Working hours start</span>
+                  <input
+                    type="time"
+                    className="input tabular"
+                    value={settings.working_hours_start}
+                    onChange={(e) => onUpdate({ working_hours_start: e.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Working hours end</span>
+                  <input
+                    type="time"
+                    className="input tabular"
+                    value={settings.working_hours_end}
+                    onChange={(e) => onUpdate({ working_hours_end: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Default event duration</span>
+                  <select
+                    className="select-compact"
+                    value={String(settings.default_event_duration)}
+                    onChange={(e) =>
+                      onUpdate({ default_event_duration: Number(e.target.value) })
+                    }
+                  >
+                    <option value="15">15 min</option>
+                    <option value="30">30 min</option>
+                    <option value="45">45 min</option>
+                    <option value="60">60 min</option>
+                    <option value="90">90 min</option>
+                    <option value="120">2 hours</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Default calendar</span>
+                  <select
+                    className="select-compact"
+                    value={settings.default_calendar_id || ""}
+                    onChange={(e) => onUpdate({ default_calendar_id: e.target.value })}
+                  >
+                    <option value="">First available</option>
+                    {calendars.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </>
+          )}
+
+          {tab === "tasks" && (
+            <>
+              <label className="field">
+                <span className="field-label">Subtask display</span>
+                <select
+                  className="select-compact"
+                  value={settings.task_view_mode}
+                  onChange={(e) => onUpdate({ task_view_mode: e.target.value as "tree" | "flat" })}
+                >
+                  <option value="tree">Tree view (nested subtasks)</option>
+                  <option value="flat">Flat list</option>
+                </select>
+              </label>
+
+              <label className="field">
+                <span className="field-label">Default project for quick-add</span>
+                <select
+                  className="select-compact"
+                  value={settings.default_project_id ? String(settings.default_project_id) : ""}
+                  onChange={(e) =>
+                    onUpdate({
+                      default_project_id: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                >
+                  <option value="">Inbox / first project</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+
+          {tab === "data" && (
+            <>
+              <div className="field">
+                <span className="field-label">Synchronization</span>
+                <button type="button" className="btn" onClick={() => void handleSync()} disabled={syncing}>
+                  <RefreshCw size={14} className={syncing ? "spin-icon" : ""} />
+                  {syncing ? "Syncing..." : "Sync now & prune orphaned links"}
+                </button>
+                <span className="settings-hint">
+                  Refreshes Radicale CTags immediately and removes stale SQLite links.
+                </span>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Calendar sharing</span>
+                <button type="button" className="btn" onClick={onOpenShares}>
+                  <Share2 size={14} />
+                  Manage shared read-only feeds
+                </button>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Local snapshot cache</span>
+                <button type="button" className="btn" onClick={onClearCache}>
+                  <Trash2 size={14} />
+                  Clear local browser cache
+                </button>
+                <span className="settings-hint">
+                  Removes cached events and tasks stored locally for instant startup.
+                </span>
+              </div>
+            </>
+          )}
+
+          {tab === "shortcuts" && (
+            <div className="shortcut-list">
+              {SHORTCUTS.map(([keys, desc]) => (
+                <div key={keys} className="shortcut-row">
+                  <span>{desc}</span>
+                  <kbd className="kbd tabular">{keys}</kbd>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="modal-footer" style={{ justifyContent: "space-between" }}>
           <button type="button" className="btn btn-danger" onClick={onLogout}>
             Sign out

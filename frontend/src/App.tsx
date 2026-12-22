@@ -14,7 +14,8 @@ import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
-import { loadSnapshot, saveSnapshot } from "./utils/cache";
+import { clearSnapshot, loadSnapshot, saveSnapshot } from "./utils/cache";
+import { applyThemeSettings } from "./utils/theme";
 import type {
   AppMode,
   CalendarEventItem,
@@ -31,9 +32,18 @@ import type {
 
 const DEFAULT_SETTINGS: UISettings = {
   theme: "dark",
+  theme_preset: "slate",
+  custom_accent: "",
+  motion_mode: "system",
   timezone: "America/Chicago",
+  force_timezone: true,
   clock_format: "12h",
   week_start: 0,
+  working_hours_start: "09:00",
+  working_hours_end: "17:00",
+  default_event_duration: 60,
+  default_calendar_id: "",
+  default_project_id: null,
   task_view_mode: "tree",
   hidden_calendars: [],
 };
@@ -173,13 +183,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
-    try {
-      localStorage.setItem("cadence_theme", settings.theme);
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [settings.theme]);
+    applyThemeSettings(settings);
+  }, [settings]);
 
   useEffect(() => {
     api
@@ -289,9 +294,10 @@ export function App() {
     const start = new Date();
     start.setMinutes(0, 0, 0);
     start.setHours(start.getHours() + 1);
-    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    const durMin = settings.default_event_duration || 60;
+    const end = new Date(start.getTime() + durMin * 60 * 1000);
     setDrawer({ kind: "new-event", start: start.toISOString(), end: end.toISOString(), allDay: false });
-  }, []);
+  }, [settings.default_event_duration]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -334,6 +340,31 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authenticated, changeView, openNewEventNow]);
 
+  const optimisticPatchTask = useCallback(
+    async (
+      taskId: number,
+      patch: Partial<TaskItem>,
+      request: () => Promise<unknown>,
+      successMsg?: string,
+    ) => {
+      const prevTasks = allTasks;
+      setAllTasks((cur) => {
+        const next = cur.map((t) => (t.id === taskId ? { ...t, ...patch } : t));
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+      if (successMsg) notify(successMsg);
+      try {
+        await request();
+      } catch (err) {
+        setAllTasks(prevTasks);
+        saveSnapshot({ tasks: prevTasks });
+        notify(err instanceof Error ? err.message : "Action failed — reverted");
+      }
+    },
+    [allTasks, notify],
+  );
+
   if (!authChecked) return null;
   if (!authenticated) return <LoginScreen onSuccess={() => setAuthenticated(true)} />;
 
@@ -364,34 +395,9 @@ export function App() {
     notify("Calendar deleted");
   }
 
-  const optimisticPatchTask = useCallback(
-    async (
-      taskId: number,
-      patch: Partial<TaskItem>,
-      request: () => Promise<unknown>,
-      successMsg?: string,
-    ) => {
-      const prevTasks = allTasks;
-      setAllTasks((cur) => {
-        const next = cur.map((t) => (t.id === taskId ? { ...t, ...patch } : t));
-        saveSnapshot({ tasks: next });
-        return next;
-      });
-      if (successMsg) notify(successMsg);
-      try {
-        await request();
-      } catch (err) {
-        setAllTasks(prevTasks);
-        saveSnapshot({ tasks: prevTasks });
-        notify(err instanceof Error ? err.message : "Action failed — reverted");
-      }
-    },
-    [allTasks, notify],
-  );
-
   async function handleQuickAddTask(title: string) {
     const tempId = -Date.now();
-    const targetProject = selectedProjectId ?? projects[0]?.id ?? 1;
+    const targetProject = selectedProjectId ?? settings.default_project_id ?? projects[0]?.id ?? 1;
     const tempTask: TaskItem = {
       id: tempId,
       title,
@@ -417,7 +423,10 @@ export function App() {
     setAllTasks((cur) => [tempTask, ...cur]);
     notify("Task added");
     try {
-      const created = await api.createTask({ title, project_id: selectedProjectId });
+      const created = await api.createTask({
+        title,
+        project_id: selectedProjectId ?? settings.default_project_id ?? undefined,
+      });
       setAllTasks((cur) => {
         const next = cur.map((t) => (t.id === tempId ? created : t));
         saveSnapshot({ tasks: next });
@@ -475,8 +484,11 @@ export function App() {
 
   async function handleExternalTaskDrop(taskId: number, startIso: string) {
     const task = allTasks.find((t) => t.id === taskId);
-    const duration = task?.estimate_minutes && task.estimate_minutes > 0 ? task.estimate_minutes : 60;
-    const defaultCal = calendars[0]?.id || null;
+    const duration =
+      task?.estimate_minutes && task.estimate_minutes > 0
+        ? task.estimate_minutes
+        : settings.default_event_duration || 60;
+    const defaultCal = settings.default_calendar_id || calendars[0]?.id || null;
     await api.scheduleTask({
       task_id: taskId,
       start_datetime: startIso,
@@ -794,67 +806,77 @@ export function App() {
             />
           </>
         )}
+        {drawer && (
+          <InspectorDrawer
+            key={
+              drawer.kind === "task"
+                ? `task-${drawer.task.id}`
+                : drawer.kind === "event"
+                  ? `ev-${drawer.event.uid}-${drawer.event.start}`
+                  : `new-${drawer.start}`
+            }
+            selection={drawer}
+            calendars={calendars}
+            projects={projects}
+            labels={labels}
+            onClose={() => setDrawer(null)}
+            onRefreshTasks={async () => {
+              await Promise.all([refreshTasks(), refreshEvents()]);
+            }}
+            onCreateEvent={async (payload) => {
+              await api.createEvent({
+                ...payload,
+                calendar_id: payload.calendar_id || settings.default_calendar_id || null,
+                timezone: settings.timezone,
+              });
+              setDrawer(null);
+              await refreshEvents();
+              notify("Event saved");
+            }}
+            onSaveEvent={handleSaveEvent}
+            onRequestDeleteEvent={handleRequestDeleteEvent}
+            onToggleLinkedTask={async (taskId, done) => {
+              await api.completeTask(taskId, done);
+              await Promise.all([refreshEvents(), refreshTasks()]);
+              setDrawer(null);
+            }}
+            onUnlink={async (linkId) => {
+              await api.unlink(linkId);
+              await Promise.all([refreshEvents(), refreshTasks()]);
+              setDrawer(null);
+              notify("Link removed");
+            }}
+            onSaveTask={async (task, updates) => {
+              setDrawer(null);
+              const nextDue = updates.due_date === "" ? null : updates.due_date;
+              await optimisticPatchTask(
+                task.id,
+                {
+                  title: updates.title,
+                  description: updates.description || null,
+                  project_id: updates.project_id,
+                  priority: updates.priority,
+                  due_date: nextDue,
+                  hex_color: updates.hex_color || null,
+                  done: updates.done,
+                  is_favorite: updates.is_favorite,
+                  repeat_after: updates.repeat_after,
+                  repeat_mode: updates.repeat_mode,
+                  estimate_minutes: updates.estimate_minutes || null,
+                },
+                () => api.updateTask(task.id, updates),
+                "Task saved",
+              );
+            }}
+            onSelectTaskById={(taskId) => {
+              const target = allTasks.find((t) => t.id === taskId);
+              if (target) setDrawer({ kind: "task", task: target });
+            }}
+            onScheduleTaskQuick={handleScheduleTaskQuick}
+            onRequestDeleteTask={handleRequestDeleteTask}
+          />
+        )}
       </div>
-
-      {drawer && (
-        <InspectorDrawer
-          selection={drawer}
-          calendars={calendars}
-          projects={projects}
-          labels={labels}
-          onClose={() => setDrawer(null)}
-          onRefreshTasks={async () => {
-            await Promise.all([refreshTasks(), refreshEvents()]);
-          }}
-          onCreateEvent={async (payload) => {
-            await api.createEvent({ ...payload, timezone: settings.timezone });
-            setDrawer(null);
-            await refreshEvents();
-            notify("Event saved");
-          }}
-          onSaveEvent={handleSaveEvent}
-          onRequestDeleteEvent={handleRequestDeleteEvent}
-          onToggleLinkedTask={async (taskId, done) => {
-            await api.completeTask(taskId, done);
-            await Promise.all([refreshEvents(), refreshTasks()]);
-            setDrawer(null);
-          }}
-          onUnlink={async (linkId) => {
-            await api.unlink(linkId);
-            await Promise.all([refreshEvents(), refreshTasks()]);
-            setDrawer(null);
-            notify("Link removed");
-          }}
-          onSaveTask={async (task, updates) => {
-            setDrawer(null);
-            const nextDue = updates.due_date === "" ? null : updates.due_date;
-            await optimisticPatchTask(
-              task.id,
-              {
-                title: updates.title,
-                description: updates.description || null,
-                project_id: updates.project_id,
-                priority: updates.priority,
-                due_date: nextDue,
-                hex_color: updates.hex_color || null,
-                done: updates.done,
-                is_favorite: updates.is_favorite,
-                repeat_after: updates.repeat_after,
-                repeat_mode: updates.repeat_mode,
-                estimate_minutes: updates.estimate_minutes || null,
-              },
-              () => api.updateTask(task.id, updates),
-              "Task saved",
-            );
-          }}
-          onSelectTaskById={(taskId) => {
-            const target = allTasks.find((t) => t.id === taskId);
-            if (target) setDrawer({ kind: "task", task: target });
-          }}
-          onScheduleTaskQuick={handleScheduleTaskQuick}
-          onRequestDeleteTask={handleRequestDeleteTask}
-        />
-      )}
 
       {contextMenu?.kind === "event" && (
         <ContextMenu
@@ -1043,13 +1065,30 @@ export function App() {
       {showSettings && (
         <SettingsModal
           settings={settings}
+          calendars={calendars}
+          projects={projects}
           onUpdate={(u) => void updateSettings(u)}
+          onSyncNow={async () => {
+            const stats = await api.forceSync();
+            await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
+            const pruned = stats.links_pruned + stats.task_links_pruned;
+            notify(
+              pruned > 0
+                ? `Synced in ${stats.duration_ms}ms (${pruned} stale links pruned)`
+                : `Synced in ${stats.duration_ms}ms`,
+            );
+          }}
+          onClearCache={() => {
+            clearSnapshot();
+            notify("Local cache cleared");
+          }}
           onOpenShares={() => {
             setShowSettings(false);
             setShowShares(true);
           }}
           onLogout={() => {
             void api.logout().then(() => {
+              clearSnapshot();
               setShowSettings(false);
               setAuthenticated(false);
             });

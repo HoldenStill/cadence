@@ -32,9 +32,18 @@ async def force_sync(sync: SyncService = Depends(get_sync)):
 def _merge_defaults(stored: dict, settings: Settings) -> dict:
     return {
         "theme": stored.get("theme", "dark"),
+        "theme_preset": stored.get("theme_preset", "slate"),
+        "custom_accent": stored.get("custom_accent") or "",
+        "motion_mode": stored.get("motion_mode", "system"),
         "timezone": stored.get("timezone", settings.cadence_timezone),
+        "force_timezone": bool(stored.get("force_timezone", True)),
         "clock_format": stored.get("clock_format", settings.cadence_clock_format),
         "week_start": stored.get("week_start", settings.cadence_week_start),
+        "working_hours_start": stored.get("working_hours_start", "09:00"),
+        "working_hours_end": stored.get("working_hours_end", "17:00"),
+        "default_event_duration": int(stored.get("default_event_duration", 60)),
+        "default_calendar_id": stored.get("default_calendar_id") or "",
+        "default_project_id": stored.get("default_project_id"),
         "task_view_mode": stored.get("task_view_mode", "tree"),
         "hidden_calendars": stored.get("hidden_calendars", []),
     }

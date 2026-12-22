@@ -158,6 +158,12 @@ export function CalendarView({
         droppable
         dayMaxEvents
         firstDay={settings.week_start}
+        timeZone={settings.force_timezone ? settings.timezone : "local"}
+        businessHours={{
+          daysOfWeek: [1, 2, 3, 4, 5],
+          startTime: settings.working_hours_start || "09:00",
+          endTime: settings.working_hours_end || "17:00",
+        }}
         slotLabelFormat={{
           hour: settings.clock_format === "12h" ? "numeric" : "2-digit",
           minute: "2-digit",

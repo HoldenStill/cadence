@@ -63,6 +63,8 @@ All ports bind to `BIND_ADDR` (default `127.0.0.1`). If Nginx Proxy Manager runs
 4. **Password:** value of `RADICALE_PASSWORD`
 5. Save and ensure **Calendars** is enabled. All Radicale calendars appear automatically and stay in two-way sync with Cadence.
 
+> **Note on iOS sync latency:** Radicale does not support Apple Push Notification service (APNs). iOS fetches changes according to **Settings → Calendar → Accounts → Fetch New Data** (e.g., every 15 minutes) or when you pull to refresh / reopen Calendar.
+
 ### Partner — Read-Only Shared Calendar Subscription
 1. **Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add CalDAV Account**.
 2. **Server:** `dav.example.com/primary/shared/` (adjust `primary` and `shared` to match `RADICALE_USER` and `RADICALE_SHARED_CALENDAR`).

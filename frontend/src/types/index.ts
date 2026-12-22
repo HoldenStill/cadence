@@ -120,14 +120,40 @@ export interface TaskItem {
   linked_events: LinkedEventSummary[];
 }
 
+export type ThemePreset = "slate" | "forest" | "sand" | "nord" | "espresso" | "rosewood";
+export type MotionMode = "system" | "full" | "reduced";
+
 export interface UISettings {
   theme: "dark" | "light";
+  theme_preset: ThemePreset;
+  custom_accent: string;
+  motion_mode: MotionMode;
   timezone: string;
+  force_timezone: boolean;
   clock_format: "12h" | "24h";
   week_start: 0 | 1;
+  working_hours_start: string;
+  working_hours_end: string;
+  default_event_duration: number;
+  default_calendar_id: string;
+  default_project_id: number | null;
   task_view_mode: "tree" | "flat";
   hidden_calendars: string[];
 }
+
+export const THEME_PRESETS: {
+  id: ThemePreset;
+  name: string;
+  darkSwatch: [string, string, string];
+  lightSwatch: [string, string, string];
+}[] = [
+  { id: "slate", name: "Slate", darkSwatch: ["#0f1216", "#161b22", "#5b8def"], lightSwatch: ["#f8fafc", "#ffffff", "#3b6fd8"] },
+  { id: "forest", name: "Forest", darkSwatch: ["#0e1411", "#151f1a", "#5aa87d"], lightSwatch: ["#f3f7f4", "#ffffff", "#2f7d57"] },
+  { id: "sand", name: "Sand", darkSwatch: ["#161310", "#201b16", "#d48c57"], lightSwatch: ["#f7f3ec", "#fffdf9", "#b86b35"] },
+  { id: "nord", name: "Nord", darkSwatch: ["#242933", "#2e3440", "#88c0d0"], lightSwatch: ["#eceff4", "#f8f9fb", "#5e81ac"] },
+  { id: "espresso", name: "Espresso", darkSwatch: ["#14110f", "#1e1916", "#c99654"], lightSwatch: ["#f6f2ee", "#fdfbf8", "#9e6b32"] },
+  { id: "rosewood", name: "Rosewood", darkSwatch: ["#151114", "#1f191e", "#c97a93"], lightSwatch: ["#f9f4f6", "#fffcfd", "#a34f6b"] },
+];
 
 export type SharePrivacy = "full" | "busy";
 export type ShareCalendarPrivacy = "inherit" | "full" | "busy";
