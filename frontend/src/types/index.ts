@@ -105,11 +105,14 @@ export interface TaskItem {
   project_id: number;
   priority: number;
   due_date: string | null;
+  hex_color: string | null;
   is_favorite: boolean;
   repeat_after: number;
   repeat_mode: number;
   bucket_id: number;
   estimate_minutes: number | null;
+  parent_task_id: number | null;
+  parent_task_title: string | null;
   created: string | null;
   labels: string[];
   label_items: LabelItem[];
@@ -122,6 +125,7 @@ export interface UISettings {
   timezone: string;
   clock_format: "12h" | "24h";
   week_start: 0 | 1;
+  task_view_mode: "tree" | "flat";
   hidden_calendars: string[];
 }
 

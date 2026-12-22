@@ -1,10 +1,12 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Calendar,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FolderKanban,
   Inbox,
@@ -32,16 +34,28 @@ import type {
 import { EVENT_PALETTE, PRIORITY_LABELS } from "../types";
 import { describeTaskRepeat, formatEstimate } from "../utils/rrule";
 
+export type TasksNavState =
+  | { kind: "smart"; key: SmartListKey }
+  | { kind: "project"; projectId: number }
+  | { kind: "label"; labelId: number };
+
 interface TasksViewProps {
   tasks: TaskItem[];
   projects: ProjectInfo[];
   labels: LabelItem[];
+  navMode: TasksNavState;
+  onChangeNavMode: (next: TasksNavState) => void;
+  layout: TasksLayoutMode;
+  onChangeLayout: (next: TasksLayoutMode) => void;
+  taskViewMode: "tree" | "flat";
+  onChangeTaskViewMode: (next: "tree" | "flat") => void;
   onRefreshAll: () => Promise<void>;
   onSelectTask: (task: TaskItem) => void;
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onToggleFavorite: (task: TaskItem) => Promise<void>;
   onScheduleTask: (task: TaskItem) => Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
+  onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
   notify: (msg: string) => void;
 }
 
@@ -55,25 +69,26 @@ export function TasksView({
   tasks,
   projects,
   labels,
+  navMode,
+  onChangeNavMode,
+  layout,
+  onChangeLayout,
+  taskViewMode,
+  onChangeTaskViewMode,
   onRefreshAll,
   onSelectTask,
   onToggleTaskDone,
   onToggleFavorite,
   onScheduleTask,
   onRequestDeleteTask,
+  onTaskContextMenu,
   notify,
 }: TasksViewProps) {
-  const [navMode, setNavMode] = useState<
-    | { kind: "smart"; key: SmartListKey }
-    | { kind: "project"; projectId: number }
-    | { kind: "label"; labelId: number }
-  >({ kind: "smart", key: "all" });
-
-  const [layout, setLayout] = useState<TasksLayoutMode>("list");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<TaskSortKey>("due_date");
   const [groupBy, setGroupBy] = useState<TaskGroupKey>("none");
   const [quickTitle, setQuickTitle] = useState("");
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
 
   // Project/Label inline creation
   const [addingProject, setAddingProject] = useState(false);
@@ -83,10 +98,13 @@ export function TasksView({
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState<string>(EVENT_PALETTE[1].hex);
 
-  // Kanban buckets for active project
+  // Kanban buckets & authoritative bucket->taskIds map from Vikunja view endpoint
   const [buckets, setBuckets] = useState<BucketItem[]>([]);
+  const [kanbanMap, setKanbanMap] = useState<Record<string, number[]>>({});
   const [newBucketTitle, setNewBucketTitle] = useState("");
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
+  const [dragOverBucketId, setDragOverBucketId] = useState<number | null>(null);
 
   const today = useMemo(() => getTodayStr(), []);
   const inboxProject = projects.find((p) => p.title.toLowerCase() === "inbox") || projects[0];
@@ -99,16 +117,28 @@ export function TasksView({
         ? inboxProject.id
         : null;
 
-  useEffect(() => {
+  const refreshKanban = useCallback(async () => {
     if (layout !== "kanban" || !activeProjectId) {
       setBuckets([]);
+      setKanbanMap({});
       return;
     }
-    api
-      .listProjectBuckets(activeProjectId)
-      .then(setBuckets)
-      .catch(() => setBuckets([]));
+    try {
+      const [bList, bMap] = await Promise.all([
+        api.listProjectBuckets(activeProjectId),
+        api.getKanbanMap(activeProjectId),
+      ]);
+      setBuckets(bList);
+      setKanbanMap(bMap);
+    } catch {
+      setBuckets([]);
+      setKanbanMap({});
+    }
   }, [layout, activeProjectId]);
+
+  useEffect(() => {
+    void refreshKanban();
+  }, [refreshKanban, tasks]);
 
   const counts = useMemo(() => {
     const open = tasks.filter((t) => !t.done);
@@ -177,6 +207,45 @@ export function TasksView({
     });
   }, [tasks, navMode, inboxProject, today, search, sortBy]);
 
+  const taskBucketLookup = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const [bIdStr, tIds] of Object.entries(kanbanMap)) {
+      const bId = Number(bIdStr);
+      for (const tid of tIds) map.set(tid, bId);
+    }
+    return map;
+  }, [kanbanMap]);
+
+  const orderAsTree = useCallback(
+    (items: TaskItem[]) => {
+      if (taskViewMode === "flat") {
+        return items.map((task) => ({ task, depth: 0, childCount: 0 }));
+      }
+      const idSet = new Set(items.map((t) => t.id));
+      const childrenByParent = new Map<number, TaskItem[]>();
+      for (const t of items) {
+        if (t.parent_task_id && idSet.has(t.parent_task_id)) {
+          childrenByParent.set(t.parent_task_id, [...(childrenByParent.get(t.parent_task_id) || []), t]);
+        }
+      }
+      const out: { task: TaskItem; depth: number; childCount: number }[] = [];
+      const visited = new Set<number>();
+      const roots = items.filter((t) => !t.parent_task_id || !idSet.has(t.parent_task_id));
+      const visit = (node: TaskItem, depth: number) => {
+        if (visited.has(node.id)) return;
+        visited.add(node.id);
+        const kids = childrenByParent.get(node.id) || [];
+        out.push({ task: node, depth, childCount: kids.length });
+        if (!collapsedIds.has(node.id)) {
+          for (const k of kids) visit(k, depth + 1);
+        }
+      };
+      for (const r of roots) visit(r, 0);
+      return out;
+    },
+    [taskViewMode, collapsedIds],
+  );
+
   const groupedTasks = useMemo(() => {
     if (groupBy === "none") return [{ key: "all", title: "", items: filteredTasks }];
     const map = new Map<string, TaskItem[]>();
@@ -217,6 +286,15 @@ export function TasksView({
     return labels.find((l) => l.id === navMode.labelId)?.title || "Label";
   }, [navMode, projectMap, labels]);
 
+  function toggleCollapse(id: number) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   async function handleQuickAdd(e: FormEvent) {
     e.preventDefault();
     const trimmed = quickTitle.trim();
@@ -241,14 +319,14 @@ export function TasksView({
     setNewProjName("");
     setAddingProject(false);
     await onRefreshAll();
-    setNavMode({ kind: "project", projectId: created.id });
+    onChangeNavMode({ kind: "project", projectId: created.id });
     notify(`Created project "${created.title}"`);
   }
 
   async function handleDeleteProject(proj: ProjectInfo) {
     await api.deleteProject(proj.id);
     if (navMode.kind === "project" && navMode.projectId === proj.id) {
-      setNavMode({ kind: "smart", key: "all" });
+      onChangeNavMode({ kind: "smart", key: "all" });
     }
     await onRefreshAll();
     notify(`Deleted project "${proj.title}"`);
@@ -268,7 +346,7 @@ export function TasksView({
   async function handleDeleteLabel(lbl: LabelItem) {
     await api.deleteLabel(lbl.id);
     if (navMode.kind === "label" && navMode.labelId === lbl.id) {
-      setNavMode({ kind: "smart", key: "all" });
+      onChangeNavMode({ kind: "smart", key: "all" });
     }
     await onRefreshAll();
     notify(`Deleted label "${lbl.title}"`);
@@ -279,21 +357,45 @@ export function TasksView({
     if (!activeProjectId || !newBucketTitle.trim()) return;
     await api.createProjectBucket(activeProjectId, newBucketTitle.trim());
     setNewBucketTitle("");
-    const updated = await api.listProjectBuckets(activeProjectId);
-    setBuckets(updated);
+    await refreshKanban();
     notify("Column added");
   }
 
   async function handleDropOnBucket(bucket: BucketItem) {
+    setDragOverBucketId(null);
     if (!draggedTaskId) return;
     const taskId = draggedTaskId;
     setDraggedTaskId(null);
+
+    // Optimistic update on local kanbanMap
+    setKanbanMap((prev) => {
+      const next: Record<string, number[]> = {};
+      for (const [k, ids] of Object.entries(prev)) {
+        next[k] = ids.filter((id) => id !== taskId);
+      }
+      const key = String(bucket.id);
+      next[key] = [...(next[key] || []), taskId];
+      return next;
+    });
+
     await api.updateTask(taskId, {
       bucket_id: bucket.id,
       done: bucket.is_done_bucket ? true : undefined,
     });
-    await onRefreshAll();
+    await Promise.all([onRefreshAll(), refreshKanban()]);
     notify(`Moved to ${bucket.title}`);
+  }
+
+  async function handleDropOnProject(project: ProjectInfo) {
+    setDragOverProjectId(null);
+    if (!draggedTaskId) return;
+    const taskId = draggedTaskId;
+    setDraggedTaskId(null);
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task || task.project_id === project.id) return;
+    await api.updateTask(taskId, { project_id: project.id });
+    await onRefreshAll();
+    notify(`Moved to ${project.title}`);
   }
 
   return (
@@ -319,7 +421,7 @@ export function TasksView({
                 key={key}
                 type="button"
                 className={`nav-row ${navMode.kind === "smart" && navMode.key === key ? "active" : ""}`}
-                onClick={() => setNavMode({ kind: "smart", key })}
+                onClick={() => onChangeNavMode({ kind: "smart", key })}
               >
                 <Icon size={14} />
                 <span style={{ flex: 1, textAlign: "left" }}>{label}</span>
@@ -346,8 +448,19 @@ export function TasksView({
             {projects.map((p) => (
               <div
                 key={p.id}
-                className={`nav-row ${navMode.kind === "project" && navMode.projectId === p.id ? "active" : ""}`}
-                onClick={() => setNavMode({ kind: "project", projectId: p.id })}
+                className={`nav-row ${navMode.kind === "project" && navMode.projectId === p.id ? "active" : ""} ${dragOverProjectId === p.id ? "drop-target" : ""}`}
+                onClick={() => onChangeNavMode({ kind: "project", projectId: p.id })}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragOverProjectId !== p.id) setDragOverProjectId(p.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverProjectId === p.id) setDragOverProjectId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleDropOnProject(p);
+                }}
                 role="button"
                 tabIndex={0}
               >
@@ -424,7 +537,7 @@ export function TasksView({
               <div
                 key={lbl.id}
                 className={`nav-row ${navMode.kind === "label" && navMode.labelId === lbl.id ? "active" : ""}`}
-                onClick={() => setNavMode({ kind: "label", labelId: lbl.id })}
+                onClick={() => onChangeNavMode({ kind: "label", labelId: lbl.id })}
                 role="button"
                 tabIndex={0}
               >
@@ -514,31 +627,51 @@ export function TasksView({
             </select>
 
             {layout === "list" && (
-              <select
-                className="select-compact"
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value as TaskGroupKey)}
-                aria-label="Group tasks"
-              >
-                <option value="none">Group: None</option>
-                <option value="project">Group: Project</option>
-                <option value="priority">Group: Priority</option>
-                <option value="due_date">Group: Due date</option>
-              </select>
+              <>
+                <select
+                  className="select-compact"
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value as TaskGroupKey)}
+                  aria-label="Group tasks"
+                >
+                  <option value="none">Group: None</option>
+                  <option value="project">Group: Project</option>
+                  <option value="priority">Group: Priority</option>
+                  <option value="due_date">Group: Due date</option>
+                </select>
+                <div className="segmented" role="tablist" aria-label="Hierarchy mode">
+                  <button
+                    type="button"
+                    className={taskViewMode === "tree" ? "active" : ""}
+                    onClick={() => onChangeTaskViewMode("tree")}
+                    title="Nested subtask tree"
+                  >
+                    Tree
+                  </button>
+                  <button
+                    type="button"
+                    className={taskViewMode === "flat" ? "active" : ""}
+                    onClick={() => onChangeTaskViewMode("flat")}
+                    title="Flat list"
+                  >
+                    Flat
+                  </button>
+                </div>
+              </>
             )}
 
             <div className="segmented" role="tablist" aria-label="Task layout">
               <button
                 type="button"
                 className={layout === "list" ? "active" : ""}
-                onClick={() => setLayout("list")}
+                onClick={() => onChangeLayout("list")}
               >
                 <List size={13} /> List
               </button>
               <button
                 type="button"
                 className={layout === "kanban" ? "active" : ""}
-                onClick={() => setLayout("kanban")}
+                onClick={() => onChangeLayout("kanban")}
               >
                 <Kanban size={13} /> Board
               </button>
@@ -563,14 +696,21 @@ export function TasksView({
           activeProjectId ? (
             <div className="kanban-board">
               {buckets.map((bucket, idx) => {
-                const colTasks = filteredTasks.filter((t) =>
-                  t.bucket_id ? t.bucket_id === bucket.id : idx === 0,
-                );
+                const colTasks = filteredTasks.filter((t) => {
+                  const mappedBucket = taskBucketLookup.get(t.id) || t.bucket_id;
+                  return mappedBucket ? mappedBucket === bucket.id : idx === 0;
+                });
                 return (
                   <div
                     key={bucket.id}
-                    className="kanban-col"
-                    onDragOver={(e) => e.preventDefault()}
+                    className={`kanban-col ${dragOverBucketId === bucket.id ? "drop-target-col" : ""}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverBucketId !== bucket.id) setDragOverBucketId(bucket.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverBucketId === bucket.id) setDragOverBucketId(null);
+                    }}
                     onDrop={() => void handleDropOnBucket(bucket)}
                   >
                     <div className="kanban-col-header">
@@ -578,66 +718,88 @@ export function TasksView({
                       <span className="nav-count tabular">{colTasks.length}</span>
                     </div>
                     <div className="kanban-col-body">
-                      {colTasks.map((task) => (
-                        <div
-                          key={task.id}
-                          className="kanban-card"
-                          draggable
-                          onDragStart={() => setDraggedTaskId(task.id)}
-                          onClick={() => onSelectTask(task)}
-                        >
-                          <div style={{ display: "flex", alignItems: "flex-start", gap: 7 }}>
-                            <button
-                              type="button"
-                              className={`task-check ${task.done ? "checked" : ""}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onToggleTaskDone(task);
-                              }}
-                            >
-                              {task.done && <Check size={10} strokeWidth={3} />}
-                            </button>
-                            <span style={{ flex: 1, fontWeight: 500, fontSize: 13 }}>
-                              {task.title}
-                            </span>
-                            <button
-                              type="button"
-                              className={`star-btn ${task.is_favorite ? "active" : ""}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onToggleFavorite(task);
-                              }}
-                              aria-label="Favorite"
-                            >
-                              <Star size={13} fill={task.is_favorite ? "currentColor" : "none"} />
-                            </button>
-                          </div>
-                          <div className="task-row-chips">
-                            {task.estimate_minutes ? (
-                              <span className="chip tabular">
-                                <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
-                              </span>
-                            ) : null}
-                            {task.subtasks.length > 0 && (
-                              <span className="chip tabular">
-                                {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
-                              </span>
-                            )}
-                            {task.label_items.map((lbl) => (
-                              <span
-                                key={lbl.id}
-                                className="chip"
-                                style={{
-                                  borderColor: lbl.hex_color || "#5B8DEF",
-                                  color: lbl.hex_color || "#5B8DEF",
+                      {colTasks.map((task) => {
+                        const cardStyle = task.hex_color
+                          ? {
+                              borderLeftWidth: 3,
+                              borderLeftColor: task.hex_color,
+                              background: `color-mix(in srgb, ${task.hex_color} 10%, var(--bg-canvas))`,
+                            }
+                          : undefined;
+                        return (
+                          <div
+                            key={task.id}
+                            className="kanban-card"
+                            style={cardStyle}
+                            draggable
+                            onDragStart={() => setDraggedTaskId(task.id)}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setDragOverBucketId(null);
+                              setDragOverProjectId(null);
+                            }}
+                            onClick={() => onSelectTask(task)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              onTaskContextMenu(task, e.clientX, e.clientY);
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "flex-start", gap: 7 }}>
+                              <button
+                                type="button"
+                                className={`task-check ${task.done ? "checked" : ""}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onToggleTaskDone(task);
                                 }}
                               >
-                                {lbl.title}
+                                {task.done && <Check size={10} strokeWidth={3} />}
+                              </button>
+                              <span style={{ flex: 1, fontWeight: 500, fontSize: 13 }}>
+                                {task.title}
                               </span>
-                            ))}
+                              <button
+                                type="button"
+                                className={`star-btn ${task.is_favorite ? "active" : ""}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onToggleFavorite(task);
+                                }}
+                                aria-label="Favorite"
+                              >
+                                <Star size={13} fill={task.is_favorite ? "currentColor" : "none"} />
+                              </button>
+                            </div>
+                            <div className="task-row-chips">
+                              {task.parent_task_title && (
+                                <span className="chip">↳ {task.parent_task_title}</span>
+                              )}
+                              {task.estimate_minutes ? (
+                                <span className="chip tabular">
+                                  <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
+                                </span>
+                              ) : null}
+                              {task.subtasks.length > 0 && (
+                                <span className="chip tabular">
+                                  {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+                                </span>
+                              )}
+                              {task.label_items.map((lbl) => (
+                                <span
+                                  key={lbl.id}
+                                  className="chip"
+                                  style={{
+                                    borderColor: lbl.hex_color || "#5B8DEF",
+                                    color: lbl.hex_color || "#5B8DEF",
+                                  }}
+                                >
+                                  {lbl.title}
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -660,132 +822,171 @@ export function TasksView({
           )
         ) : (
           <div className="tasks-list-scroll">
-            {groupedTasks.map((group) => (
-              <div key={group.key} className="task-group">
-                {group.title && (
-                  <div className="task-group-header">
-                    <span>{group.title}</span>
-                    <span className="nav-count tabular">{group.items.length}</span>
-                  </div>
-                )}
-                {group.items.map((task) => {
-                  const dueStr = task.due_date?.slice(0, 10);
-                  const isOverdue = Boolean(dueStr && !task.done && dueStr < today);
-                  const prio = PRIORITY_LABELS[task.priority] || PRIORITY_LABELS[0];
-                  const proj = projectMap.get(task.project_id);
-                  const repeatLabel = describeTaskRepeat(task.repeat_after, task.repeat_mode);
-                  return (
-                    <div
-                      key={task.id}
-                      className={`task-row ${task.done ? "done" : ""}`}
-                      onClick={() => onSelectTask(task)}
-                    >
-                      <button
-                        type="button"
-                        className={`task-check ${task.done ? "checked" : ""}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void onToggleTaskDone(task);
+            {groupedTasks.map((group) => {
+              const ordered = orderAsTree(group.items);
+              return (
+                <div key={group.key} className="task-group">
+                  {group.title && (
+                    <div className="task-group-header">
+                      <span>{group.title}</span>
+                      <span className="nav-count tabular">{group.items.length}</span>
+                    </div>
+                  )}
+                  {ordered.map(({ task, depth, childCount }) => {
+                    const dueStr = task.due_date?.slice(0, 10);
+                    const isOverdue = Boolean(dueStr && !task.done && dueStr < today);
+                    const prio = PRIORITY_LABELS[task.priority] || PRIORITY_LABELS[0];
+                    const proj = projectMap.get(task.project_id);
+                    const repeatLabel = describeTaskRepeat(task.repeat_after, task.repeat_mode);
+                    const isCollapsed = collapsedIds.has(task.id);
+                    const rowStyle = task.hex_color
+                      ? {
+                          marginLeft: depth * 24,
+                          borderLeftWidth: 3,
+                          borderLeftColor: task.hex_color,
+                          background: `color-mix(in srgb, ${task.hex_color} 8%, var(--bg-surface))`,
+                        }
+                      : { marginLeft: depth * 24 };
+                    return (
+                      <div
+                        key={task.id}
+                        className={`task-row ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
+                        style={rowStyle}
+                        draggable
+                        onDragStart={() => setDraggedTaskId(task.id)}
+                        onDragEnd={() => {
+                          setDraggedTaskId(null);
+                          setDragOverProjectId(null);
                         }}
-                        aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
-                      >
-                        {task.done && <Check size={11} strokeWidth={3} />}
-                      </button>
-
-                      <button
-                        type="button"
-                        className={`star-btn ${task.is_favorite ? "active" : ""}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void onToggleFavorite(task);
+                        onClick={() => onSelectTask(task)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onTaskContextMenu(task, e.clientX, e.clientY);
                         }}
-                        aria-label={task.is_favorite ? "Unfavorite task" : "Favorite task"}
                       >
-                        <Star size={14} fill={task.is_favorite ? "currentColor" : "none"} />
-                      </button>
+                        {childCount > 0 && taskViewMode === "tree" && (
+                          <button
+                            type="button"
+                            className="tree-toggle"
+                            aria-label={isCollapsed ? "Expand subtasks" : "Collapse subtasks"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleCollapse(task.id);
+                            }}
+                          >
+                            {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`task-check ${task.done ? "checked" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onToggleTaskDone(task);
+                          }}
+                          aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                        >
+                          {task.done && <Check size={11} strokeWidth={3} />}
+                        </button>
 
-                      <div className="task-row-main">
-                        <span className="task-row-title">{task.title}</span>
-                        <div className="task-row-chips">
-                          {proj && (
-                            <span className="chip">
+                        <button
+                          type="button"
+                          className={`star-btn ${task.is_favorite ? "active" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onToggleFavorite(task);
+                          }}
+                          aria-label={task.is_favorite ? "Unfavorite task" : "Favorite task"}
+                        >
+                          <Star size={14} fill={task.is_favorite ? "currentColor" : "none"} />
+                        </button>
+
+                        <div className="task-row-main">
+                          <span className="task-row-title">{task.title}</span>
+                          <div className="task-row-chips">
+                            {proj && (
+                              <span className="chip">
+                                <span
+                                  className="project-dot"
+                                  style={{ background: proj.hex_color || "#5B8DEF", width: 7, height: 7 }}
+                                />
+                                {proj.title}
+                              </span>
+                            )}
+                            {taskViewMode === "flat" && task.parent_task_title && (
+                              <span className="chip">↳ {task.parent_task_title}</span>
+                            )}
+                            {task.priority > 0 && (
+                              <span className="chip" style={{ color: prio.color, borderColor: prio.color }}>
+                                {prio.label}
+                              </span>
+                            )}
+                            {task.estimate_minutes ? (
+                              <span className="chip tabular">
+                                <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
+                              </span>
+                            ) : null}
+                            {repeatLabel && (
+                              <span className="chip">
+                                <Repeat size={10} /> {repeatLabel}
+                              </span>
+                            )}
+                            {task.subtasks.length > 0 && (
+                              <span className="chip tabular">
+                                {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+                              </span>
+                            )}
+                            {task.label_items.map((lbl) => (
                               <span
-                                className="project-dot"
-                                style={{ background: proj.hex_color || "#5B8DEF", width: 7, height: 7 }}
-                              />
-                              {proj.title}
-                            </span>
-                          )}
-                          {task.priority > 0 && (
-                            <span className="chip" style={{ color: prio.color, borderColor: prio.color }}>
-                              {prio.label}
-                            </span>
-                          )}
-                          {task.estimate_minutes ? (
-                            <span className="chip tabular">
-                              <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
-                            </span>
-                          ) : null}
-                          {repeatLabel && (
-                            <span className="chip">
-                              <Repeat size={10} /> {repeatLabel}
-                            </span>
-                          )}
-                          {task.subtasks.length > 0 && (
-                            <span className="chip tabular">
-                              {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
-                            </span>
-                          )}
-                          {task.label_items.map((lbl) => (
-                            <span
-                              key={lbl.id}
-                              className="chip"
-                              style={{
-                                borderColor: lbl.hex_color || "#5B8DEF",
-                                color: lbl.hex_color || "#5B8DEF",
-                              }}
-                            >
-                              {lbl.title}
-                            </span>
-                          ))}
+                                key={lbl.id}
+                                className="chip"
+                                style={{
+                                  borderColor: lbl.hex_color || "#5B8DEF",
+                                  color: lbl.hex_color || "#5B8DEF",
+                                }}
+                              >
+                                {lbl.title}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {dueStr && (
+                          <span className={`due-pill tabular ${isOverdue ? "overdue" : ""}`}>
+                            {dueStr}
+                          </span>
+                        )}
+
+                        <div className="task-row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            title="Schedule on calendar"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onScheduleTask(task);
+                            }}
+                          >
+                            <Calendar size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            title="Delete task"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRequestDeleteTask(task);
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
-
-                      {dueStr && (
-                        <span className={`due-pill tabular ${isOverdue ? "overdue" : ""}`}>
-                          {dueStr}
-                        </span>
-                      )}
-
-                      <div className="task-row-actions">
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon"
-                          title="Schedule on calendar"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void onScheduleTask(task);
-                          }}
-                        >
-                          <Calendar size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon"
-                          title="Delete task"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRequestDeleteTask(task);
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                    );
+                  })}
+                </div>
+              );
+            })}
             {filteredTasks.length === 0 && (
               <div className="empty-state">
                 <CheckCircle2 size={28} style={{ opacity: 0.45 }} />

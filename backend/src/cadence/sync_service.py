@@ -192,6 +192,11 @@ class SyncService:
 
         result: list[dict[str, Any]] = []
         task_meta_map = self.db.get_all_task_metadata()
+        # Build parent lookup from subtask relations so every child knows its parent
+        parent_by_child: dict[int, tuple[int, str]] = {}
+        for t in tasks:
+            for st in t.get("subtasks") or []:
+                parent_by_child[int(st["id"])] = (int(t["id"]), t["title"])
         for t in tasks:
             linked_events = []
             for link in links_by_task.get(t["id"], []):
@@ -208,10 +213,13 @@ class SyncService:
                     }
                 )
             t_meta = task_meta_map.get(t["id"], {})
+            parent_info = parent_by_child.get(int(t["id"]))
             result.append(
                 {
                     **t,
                     "estimate_minutes": t_meta.get("estimate_minutes"),
+                    "parent_task_id": parent_info[0] if parent_info else None,
+                    "parent_task_title": parent_info[1] if parent_info else None,
                     "linked_events": linked_events,
                 }
             )
@@ -434,7 +442,7 @@ class SyncService:
             end_datetime=end_dt.isoformat(),
             calendar_id=calendar_id,
             timezone=tz_name,
-            color_hex=color_hex,
+            color_hex=color_hex or task.get("hex_color"),
             description=task.get("description"),
         )
         try:

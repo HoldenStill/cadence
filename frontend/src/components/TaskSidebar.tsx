@@ -1,6 +1,17 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Draggable } from "@fullcalendar/interaction";
-import { Check, Clock, Link2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Link2,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
 import { formatEstimate, minutesToDuration } from "../utils/rrule";
@@ -18,10 +29,12 @@ interface TaskSidebarProps {
   onSelectProject: (id: number | null) => void;
   showDone: boolean;
   onToggleShowDone: () => void;
+  taskViewMode: "tree" | "flat";
   tasks: TaskItem[];
   onQuickAddTask: (title: string) => Promise<void>;
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onSelectTask: (task: TaskItem) => void;
+  onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
 }
 
 export function TaskSidebar({
@@ -37,10 +50,12 @@ export function TaskSidebar({
   onSelectProject,
   showDone,
   onToggleShowDone,
+  taskViewMode,
   tasks,
   onQuickAddTask,
   onToggleTaskDone,
   onSelectTask,
+  onTaskContextMenu,
 }: TaskSidebarProps) {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [addingCal, setAddingCal] = useState(false);
@@ -50,6 +65,7 @@ export function TaskSidebar({
   const [editCalName, setEditCalName] = useState("");
   const [editCalColor, setEditCalColor] = useState<string>(EVENT_PALETTE[0].hex);
   const [confirmDeleteCal, setConfirmDeleteCal] = useState(false);
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -73,6 +89,47 @@ export function TaskSidebar({
     });
     return () => draggable.destroy();
   }, []);
+
+  const taskIds = useMemo(() => new Set(tasks.map((t) => t.id)), [tasks]);
+  const childrenByParent = useMemo(() => {
+    const map = new Map<number, TaskItem[]>();
+    for (const t of tasks) {
+      if (t.parent_task_id && taskIds.has(t.parent_task_id)) {
+        map.set(t.parent_task_id, [...(map.get(t.parent_task_id) || []), t]);
+      }
+    }
+    return map;
+  }, [tasks, taskIds]);
+
+  const orderedRows = useMemo(() => {
+    if (taskViewMode === "flat") {
+      return tasks.map((task) => ({ task, depth: 0, childCount: 0 }));
+    }
+    const rows: { task: TaskItem; depth: number; childCount: number }[] = [];
+    const visited = new Set<number>();
+    const roots = tasks.filter((t) => !t.parent_task_id || !taskIds.has(t.parent_task_id));
+
+    const pushNode = (node: TaskItem, depth: number) => {
+      if (visited.has(node.id)) return;
+      visited.add(node.id);
+      const children = childrenByParent.get(node.id) || [];
+      rows.push({ task: node, depth, childCount: children.length });
+      if (!collapsedIds.has(node.id)) {
+        for (const child of children) pushNode(child, depth + 1);
+      }
+    };
+    for (const r of roots) pushNode(r, 0);
+    return rows;
+  }, [tasks, taskIds, taskViewMode, childrenByParent, collapsedIds]);
+
+  function toggleCollapse(id: number) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   async function handleAddTask(e: FormEvent) {
     e.preventDefault();
@@ -221,59 +278,97 @@ export function TaskSidebar({
         </div>
 
         <div className="task-list" ref={listRef}>
-          {tasks.map((task) => (
-            <div
-              key={task.id}
-              className={`task-card fc-draggable-task ${task.done ? "done" : ""}`}
-              data-task-id={String(task.id)}
-              data-task-title={task.title}
-              data-task-estimate={String(task.estimate_minutes || 60)}
-              onClick={() => onSelectTask(task)}
-            >
-              <button
-                type="button"
-                className={`task-check ${task.done ? "checked" : ""}`}
-                aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void onToggleTaskDone(task);
+          {orderedRows.map(({ task, depth, childCount }) => {
+            const isCollapsed = collapsedIds.has(task.id);
+            const accentStyle = task.hex_color
+              ? {
+                  borderLeftWidth: 3,
+                  borderLeftColor: task.hex_color,
+                  background: `color-mix(in srgb, ${task.hex_color} 10%, var(--bg-canvas))`,
+                }
+              : undefined;
+            return (
+              <div
+                key={task.id}
+                className={`task-card fc-draggable-task ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
+                style={{
+                  marginLeft: depth * 18,
+                  ...accentStyle,
+                }}
+                data-task-id={String(task.id)}
+                data-task-title={task.title}
+                data-task-estimate={String(task.estimate_minutes || 60)}
+                onClick={() => onSelectTask(task)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onTaskContextMenu(task, e.clientX, e.clientY);
                 }}
               >
-                {task.done && <Check size={11} strokeWidth={3} />}
-              </button>
-              <div className="task-body">
-                <div className="task-title" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                  {task.is_favorite && (
-                    <Star size={11} fill="#D99A3B" color="#D99A3B" style={{ flexShrink: 0 }} />
-                  )}
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{task.title}</span>
-                </div>
-                {(task.due_date || task.estimate_minutes || task.subtasks.length > 0 || task.linked_events.length > 0) && (
-                  <div className="task-meta tabular">
-                    {task.due_date && <span>Due {task.due_date.slice(0, 10)}</span>}
-                    {task.estimate_minutes ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                        <Clock size={10} />
-                        {formatEstimate(task.estimate_minutes)}
-                      </span>
-                    ) : null}
-                    {task.subtasks.length > 0 && (
-                      <span>
-                        {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
-                      </span>
-                    )}
-                    {task.linked_events.length > 0 && (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <Link2 size={10} />
-                        {task.linked_events.length}
-                      </span>
-                    )}
-                  </div>
+                {childCount > 0 && taskViewMode === "tree" && (
+                  <button
+                    type="button"
+                    className="tree-toggle"
+                    aria-label={isCollapsed ? "Expand subtasks" : "Collapse subtasks"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleCollapse(task.id);
+                    }}
+                  >
+                    {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  </button>
                 )}
+                <button
+                  type="button"
+                  className={`task-check ${task.done ? "checked" : ""}`}
+                  aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onToggleTaskDone(task);
+                  }}
+                >
+                  {task.done && <Check size={11} strokeWidth={3} />}
+                </button>
+                <div className="task-body">
+                  <div className="task-title" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    {task.is_favorite && (
+                      <Star size={11} fill="#D99A3B" color="#D99A3B" style={{ flexShrink: 0 }} />
+                    )}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{task.title}</span>
+                  </div>
+                  {(task.due_date ||
+                    task.estimate_minutes ||
+                    task.subtasks.length > 0 ||
+                    task.linked_events.length > 0 ||
+                    (taskViewMode === "flat" && task.parent_task_title)) && (
+                    <div className="task-meta tabular">
+                      {task.due_date && <span>Due {task.due_date.slice(0, 10)}</span>}
+                      {task.estimate_minutes ? (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                          <Clock size={10} />
+                          {formatEstimate(task.estimate_minutes)}
+                        </span>
+                      ) : null}
+                      {task.subtasks.length > 0 && (
+                        <span>
+                          {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+                        </span>
+                      )}
+                      {task.linked_events.length > 0 && (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <Link2 size={10} />
+                          {task.linked_events.length}
+                        </span>
+                      )}
+                      {taskViewMode === "flat" && task.parent_task_title && (
+                        <span>↳ {task.parent_task_title}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-          {tasks.length === 0 && (
+            );
+          })}
+          {orderedRows.length === 0 && (
             <div style={{ color: "var(--text-muted)", fontSize: 12.5, padding: "10px 4px" }}>
               No tasks here. Add one below or drag any task onto the calendar to time-block it.
             </div>

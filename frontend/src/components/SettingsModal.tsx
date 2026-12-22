@@ -88,6 +88,18 @@ export function SettingsModal({
               </select>
             </label>
           </div>
+
+          <label className="field">
+            <span className="field-label">Subtask display</span>
+            <select
+              className="select-compact"
+              value={settings.task_view_mode}
+              onChange={(e) => onUpdate({ task_view_mode: e.target.value as "tree" | "flat" })}
+            >
+              <option value="tree">Tree view (nested subtasks)</option>
+              <option value="flat">Flat list</option>
+            </select>
+          </label>
           <div className="field">
             <span className="field-label">Calendar sharing</span>
             <button type="button" className="btn" onClick={onOpenShares}>

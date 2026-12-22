@@ -24,6 +24,7 @@ interface CalendarViewProps {
   onDatesSet: (startIso: string, endIso: string, title: string) => void;
   onSelectSlot: (startIso: string, endIso: string, allDay: boolean) => void;
   onEventClick: (eventItem: CalendarEventItem) => void;
+  onEventContextMenu: (eventItem: CalendarEventItem, x: number, y: number) => void;
   onEventDrop: (eventItem: CalendarEventItem, newStart: string, newEnd: string) => void;
   onEventResize: (eventItem: CalendarEventItem, newStart: string, newEnd: string) => void;
   onExternalTaskDrop: (taskId: number, startIso: string) => void;
@@ -39,6 +40,7 @@ export function CalendarView({
   onDatesSet,
   onSelectSlot,
   onEventClick,
+  onEventContextMenu,
   onEventDrop,
   onEventResize,
   onExternalTaskDrop,
@@ -105,7 +107,14 @@ export function CalendarView({
     const isAllDone = item.completion_state === "all_done";
 
     return (
-      <div className={`fc-event-inner ${isAllDone ? "is-done" : ""}`}>
+      <div
+        className={`fc-event-inner ${isAllDone ? "is-done" : ""}`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onEventContextMenu(item, e.clientX, e.clientY);
+        }}
+      >
         {hasLinks && (
           <button
             type="button"

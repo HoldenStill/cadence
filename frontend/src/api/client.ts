@@ -100,6 +100,7 @@ export const api = {
     uid: string,
     payload: {
       calendar_id?: string | null;
+      target_calendar_id?: string | null;
       scope?: RecurrenceScope;
       occurrence_start?: string | null;
       title?: string | null;
@@ -162,6 +163,8 @@ export const api = {
     req<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listProjectBuckets: (projectId: number) =>
     req<BucketItem[]>(`/api/projects/${projectId}/buckets`),
+  getKanbanMap: (projectId: number) =>
+    req<Record<string, number[]>>(`/api/projects/${projectId}/kanban-map`),
   createProjectBucket: (projectId: number, title: string) =>
     req<BucketItem>(`/api/projects/${projectId}/buckets`, {
       method: "POST",
@@ -194,6 +197,7 @@ export const api = {
     project_id?: number | null;
     description?: string | null;
     due_date?: string | null;
+    hex_color?: string | null;
     priority?: number | null;
     is_favorite?: boolean;
     repeat_after?: number;
@@ -211,6 +215,7 @@ export const api = {
       title?: string;
       description?: string;
       due_date?: string;
+      hex_color?: string;
       priority?: number;
       done?: boolean;
       project_id?: number;

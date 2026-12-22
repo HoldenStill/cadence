@@ -54,6 +54,7 @@ interface InspectorDrawerProps {
       project_id: number;
       priority: number;
       due_date: string;
+      hex_color: string;
       done: boolean;
       is_favorite: boolean;
       repeat_after: number;
@@ -61,6 +62,7 @@ interface InspectorDrawerProps {
       estimate_minutes: number;
     },
   ) => Promise<void>;
+  onSelectTaskById?: (taskId: number) => void;
   onScheduleTaskQuick: (task: TaskItem) => Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
 }
@@ -78,6 +80,7 @@ export function InspectorDrawer({
   onToggleLinkedTask,
   onUnlink,
   onSaveTask,
+  onSelectTaskById,
   onScheduleTaskQuick,
   onRequestDeleteTask,
 }: InspectorDrawerProps) {
@@ -90,6 +93,7 @@ export function InspectorDrawer({
         onClose={onClose}
         onRefreshTasks={onRefreshTasks}
         onSave={onSaveTask}
+        onSelectTaskById={onSelectTaskById}
         onScheduleQuick={onScheduleTaskQuick}
         onUnlink={onUnlink}
         onRequestDelete={onRequestDeleteTask}
@@ -401,6 +405,7 @@ function TaskInspector({
   onClose,
   onRefreshTasks,
   onSave,
+  onSelectTaskById,
   onScheduleQuick,
   onUnlink,
   onRequestDelete,
@@ -411,6 +416,7 @@ function TaskInspector({
   onClose: () => void;
   onRefreshTasks: () => Promise<void>;
   onSave: InspectorDrawerProps["onSaveTask"];
+  onSelectTaskById?: (taskId: number) => void;
   onScheduleQuick: InspectorDrawerProps["onScheduleTaskQuick"];
   onUnlink: InspectorDrawerProps["onUnlink"];
   onRequestDelete: InspectorDrawerProps["onRequestDeleteTask"];
@@ -420,6 +426,7 @@ function TaskInspector({
   const [projectId, setProjectId] = useState(task.project_id);
   const [priority, setPriority] = useState(task.priority);
   const [dueDate, setDueDate] = useState(task.due_date ? task.due_date.slice(0, 10) : "");
+  const [hexColor, setHexColor] = useState(task.hex_color || "");
   const [done, setDone] = useState(task.done);
   const [isFavorite, setIsFavorite] = useState(task.is_favorite);
   const [estimateMinutes, setEstimateMinutes] = useState(task.estimate_minutes || 0);
@@ -445,6 +452,7 @@ function TaskInspector({
       project_id: projectId,
       priority,
       due_date: dueDate,
+      hex_color: hexColor,
       done,
       is_favorite: isFavorite,
       repeat_after: preset.seconds,
@@ -510,6 +518,16 @@ function TaskInspector({
         </div>
 
         <form className="drawer-body" id="task-inspector-form" onSubmit={handleSubmit}>
+          {task.parent_task_id && (
+            <button
+              type="button"
+              className="parent-task-pill"
+              onClick={() => task.parent_task_id && onSelectTaskById?.(task.parent_task_id)}
+            >
+              Subtask of: <strong>{task.parent_task_title || `#${task.parent_task_id}`}</strong>
+            </button>
+          )}
+
           <label className="field">
             <span className="field-label">Title</span>
             <input
@@ -581,6 +599,33 @@ function TaskInspector({
                 ))}
               </select>
             </label>
+          </div>
+
+          <div className="field">
+            <span className="field-label">Color</span>
+            <div className="swatch-grid" style={{ alignItems: "center" }}>
+              {EVENT_PALETTE.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  aria-label={c.name}
+                  title={c.name}
+                  className={`swatch-btn ${hexColor.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
+                  style={{ background: c.hex }}
+                  onClick={() => setHexColor(c.hex)}
+                />
+              ))}
+              {hexColor && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  onClick={() => setHexColor("")}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
 
           <label className="field">

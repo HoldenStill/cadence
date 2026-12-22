@@ -71,6 +71,7 @@ def _map_task(raw: dict[str, Any]) -> dict[str, Any]:
         "project_id": int(raw.get("project_id", 1)),
         "priority": int(raw.get("priority", 0)),
         "due_date": _normalize_due_date(raw.get("due_date")),
+        "hex_color": _normalize_hex(raw.get("hex_color")),
         "is_favorite": bool(raw.get("is_favorite", False)),
         "repeat_after": int(raw.get("repeat_after", 0) or 0),
         "repeat_mode": int(raw.get("repeat_mode", 0) or 0),
@@ -291,6 +292,31 @@ class VikunjaClient:
             if resp.status_code not in (200, 201, 204):
                 resp.raise_for_status()
 
+    async def get_kanban_bucket_map(self, project_id: int) -> dict[str, list[int]]:
+        """Return {bucket_id_str: [task_id, ...]} from Vikunja's real Kanban view endpoint."""
+        view = await self.get_kanban_view(project_id)
+        if not view:
+            return {}
+        view_id = int(view["id"])
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
+                headers=self._headers(),
+                params={"per_page": 200},
+            )
+            resp.raise_for_status()
+            buckets = resp.json() or []
+        result: dict[str, list[int]] = {}
+        if isinstance(buckets, list):
+            for b in buckets:
+                if not isinstance(b, dict) or not b.get("id"):
+                    continue
+                b_tasks = b.get("tasks") or []
+                result[str(int(b["id"]))] = [
+                    int(t["id"]) for t in b_tasks if isinstance(t, dict) and t.get("id")
+                ]
+        return result
+
     # ------------------------------------------------------------------
     # Labels
     # ------------------------------------------------------------------
@@ -411,6 +437,7 @@ class VikunjaClient:
         project_id: int | None = None,
         description: str | None = None,
         due_date: str | None = None,
+        hex_color: str | None = None,
         priority: int | None = None,
         is_favorite: bool | None = None,
         repeat_after: int | None = None,
@@ -424,6 +451,8 @@ class VikunjaClient:
             payload["description"] = description
         if due_date is not None:
             payload["due_date"] = _format_due_for_vikunja(due_date)
+        if hex_color is not None:
+            payload["hex_color"] = hex_color.lstrip("#")
         if priority is not None:
             payload["priority"] = priority
         if is_favorite is not None:
@@ -459,7 +488,13 @@ class VikunjaClient:
         parent = await self.get_task(parent_task_id)
         if not parent:
             raise FileNotFoundError(f"Parent task {parent_task_id} not found")
-        child = await self.create_task(title=title, project_id=parent["project_id"])
+        # Auto-inherit parent's project, color, and due date (all overridable afterwards)
+        child = await self.create_task(
+            title=title,
+            project_id=parent["project_id"],
+            hex_color=parent.get("hex_color"),
+            due_date=parent.get("due_date"),
+        )
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.put(
                 f"{self.base_url}/tasks/{parent_task_id}/relations",
@@ -496,6 +531,7 @@ class VikunjaClient:
         title: str | None = None,
         description: str | None = None,
         due_date: str | None = None,
+        hex_color: str | None = None,
         priority: int | None = None,
         done: bool | None = None,
         project_id: int | None = None,
@@ -513,6 +549,8 @@ class VikunjaClient:
             payload["due_date"] = (
                 _format_due_for_vikunja(due_date) if due_date != "" else "0001-01-01T00:00:00Z"
             )
+        if hex_color is not None:
+            payload["hex_color"] = hex_color.lstrip("#")
         if priority is not None:
             payload["priority"] = priority
         if done is not None:

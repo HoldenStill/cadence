@@ -181,11 +181,14 @@ class TaskOut(BaseModel):
     project_id: int
     priority: int = 0
     due_date: str | None = None
+    hex_color: str | None = None
     is_favorite: bool = False
     repeat_after: int = 0
     repeat_mode: int = 0
     bucket_id: int = 0
     estimate_minutes: int | None = None
+    parent_task_id: int | None = None
+    parent_task_title: str | None = None
     created: str | None = None
     labels: list[str] = Field(default_factory=list)
     label_items: list[LabelOut] = Field(default_factory=list)
@@ -198,6 +201,7 @@ class TaskCreate(BaseModel):
     project_id: int | None = None
     description: str | None = None
     due_date: str | None = None
+    hex_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     priority: int | None = Field(default=None, ge=0, le=5)
     is_favorite: bool | None = None
     repeat_after: int | None = Field(default=None, ge=0)
@@ -211,6 +215,7 @@ class TaskUpdate(BaseModel):
     title: str | None = None
     description: str | None = None
     due_date: str | None = None
+    hex_color: str | None = None
     priority: int | None = Field(default=None, ge=0, le=5)
     done: bool | None = None
     project_id: int | None = None
@@ -247,6 +252,7 @@ class SettingsPayload(BaseModel):
     timezone: str | None = None
     clock_format: Literal["12h", "24h"] | None = None
     week_start: Literal[0, 1] | None = None
+    task_view_mode: Literal["tree", "flat"] | None = None
     hidden_calendars: list[str] | None = None
 
 

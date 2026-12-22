@@ -4,6 +4,7 @@ import { api } from "./api/client";
 import { AppRail } from "./components/AppRail";
 import { CalendarView } from "./components/CalendarView";
 import { CommandPalette } from "./components/CommandPalette";
+import { ContextMenu } from "./components/ContextMenu";
 import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
 import { LoginScreen } from "./components/LoginScreen";
@@ -11,7 +12,7 @@ import { ScopeDialog } from "./components/ScopeDialog";
 import { SettingsModal } from "./components/SettingsModal";
 import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
-import { TasksView } from "./components/TasksView";
+import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
 import type {
   AppMode,
@@ -21,7 +22,9 @@ import type {
   LabelItem,
   ProjectInfo,
   RecurrenceScope,
+  SmartListKey,
   TaskItem,
+  TasksLayoutMode,
   UISettings,
 } from "./types";
 
@@ -30,15 +33,69 @@ const DEFAULT_SETTINGS: UISettings = {
   timezone: "America/Chicago",
   clock_format: "12h",
   week_start: 0,
+  task_view_mode: "tree",
   hidden_calendars: [],
 };
 
+const NAV_STORAGE_KEY = "cadence_ui_state";
+
+interface PersistedUIState {
+  mode: AppMode;
+  view: CalendarViewMode;
+  tasksLayout: TasksLayoutMode;
+  tasksNav: TasksNavState;
+}
+
+function loadInitialUIState(): PersistedUIState {
+  const fallback: PersistedUIState = {
+    mode: "calendar",
+    view: "timeGridWeek",
+    tasksLayout: "list",
+    tasksNav: { kind: "smart", key: "all" },
+  };
+  try {
+    const rawHash = window.location.hash.replace(/^#/, "");
+    if (rawHash.startsWith("tasks")) {
+      const parts = rawHash.split("/");
+      const layout: TasksLayoutMode = parts[1] === "kanban" ? "kanban" : "list";
+      if (parts[2] === "project" && parts[3]) {
+        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "project", projectId: Number(parts[3]) } };
+      }
+      if (parts[2] === "label" && parts[3]) {
+        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "label", labelId: Number(parts[3]) } };
+      }
+      if (parts[2] === "smart" && parts[3]) {
+        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "smart", key: parts[3] as SmartListKey } };
+      }
+      return { ...fallback, mode: "tasks", tasksLayout: layout };
+    }
+    if (rawHash.startsWith("calendar/")) {
+      const v = rawHash.split("/")[1];
+      if (v === "timeGridDay" || v === "timeGridWeek" || v === "dayGridMonth") {
+        return { ...fallback, mode: "calendar", view: v };
+      }
+    }
+    const stored = localStorage.getItem(NAV_STORAGE_KEY);
+    if (stored) {
+      return { ...fallback, ...(JSON.parse(stored) as Partial<PersistedUIState>) };
+    }
+  } catch {
+    // ignore invalid hash/storage
+  }
+  return fallback;
+}
+
 export function App() {
+  const initialUI = useMemo(() => loadInitialUIState(), []);
   const calendarRef = useRef<FullCalendar>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
-  const [mode, setMode] = useState<AppMode>("calendar");
+  const [mode, setMode] = useState<AppMode>(initialUI.mode);
+  const [view, setView] = useState<CalendarViewMode>(initialUI.view);
+  const [tasksLayout, setTasksLayout] = useState<TasksLayoutMode>(initialUI.tasksLayout);
+  const [tasksNav, setTasksNav] = useState<TasksNavState>(initialUI.tasksNav);
+
   const [settings, setSettings] = useState<UISettings>(DEFAULT_SETTINGS);
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
@@ -46,12 +103,11 @@ export function App() {
   const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
   const [events, setEvents] = useState<CalendarEventItem[]>([]);
 
-  const [view, setView] = useState<CalendarViewMode>("timeGridWeek");
   const [rangeTitle, setRangeTitle] = useState("Cadence");
   const [range, setRange] = useState<{ start: string; end: string } | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mobileTab, setMobileTab] = useState<"calendar" | "tasks">("calendar");
+  const [mobileTab, setMobileTab] = useState<"calendar" | "tasks">(initialUI.mode);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [showDone, setShowDone] = useState(false);
 
@@ -60,6 +116,12 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showShares, setShowShares] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const [contextMenu, setContextMenu] = useState<
+    | { kind: "event"; event: CalendarEventItem; x: number; y: number }
+    | { kind: "task"; task: TaskItem; x: number; y: number }
+    | null
+  >(null);
 
   const [pendingScope, setPendingScope] = useState<{
     actionLabel: string;
@@ -70,6 +132,27 @@ export function App() {
     | { kind: "task"; task: TaskItem }
     | null
   >(null);
+
+  // Persist current view to URL hash + localStorage
+  useEffect(() => {
+    const state: PersistedUIState = { mode, view, tasksLayout, tasksNav };
+    try {
+      localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(state));
+      if (mode === "calendar") {
+        window.history.replaceState(null, "", `#calendar/${view}`);
+      } else {
+        const navSeg =
+          tasksNav.kind === "project"
+            ? `project/${tasksNav.projectId}`
+            : tasksNav.kind === "label"
+              ? `label/${tasksNav.labelId}`
+              : `smart/${tasksNav.key}`;
+        window.history.replaceState(null, "", `#tasks/${tasksLayout}/${navSeg}`);
+      }
+    } catch {
+      // ignore storage/history errors
+    }
+  }, [mode, view, tasksLayout, tasksNav]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -197,6 +280,7 @@ export function App() {
         return;
       }
       if (e.key === "Escape") {
+        setContextMenu(null);
         setShowCommand(false);
         setShowSettings(false);
         setShowShares(false);
@@ -210,9 +294,13 @@ export function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const k = e.key.toLowerCase();
-      if (k === "1") setMode("calendar");
-      else if (k === "2") setMode("tasks");
-      else if (k === "d") changeView("timeGridDay");
+      if (k === "1") {
+        setMode("calendar");
+        setMobileTab("calendar");
+      } else if (k === "2") {
+        setMode("tasks");
+        setMobileTab("tasks");
+      } else if (k === "d") changeView("timeGridDay");
       else if (k === "w") changeView("timeGridWeek");
       else if (k === "m") changeView("dayGridMonth");
       else if (k === "t") calendarRef.current?.getApi().today();
@@ -279,6 +367,7 @@ export function App() {
       start_datetime: startIso,
       duration_minutes: duration,
       calendar_id: defaultCal,
+      color_hex: task?.hex_color || null,
     });
     await Promise.all([refreshEvents(), refreshTasks()]);
     notify("Task scheduled");
@@ -370,6 +459,22 @@ export function App() {
     }
   }
 
+  async function handleDuplicateEvent(ev: CalendarEventItem) {
+    await api.createEvent({
+      title: `${ev.title} (copy)`,
+      start_datetime: ev.start,
+      end_datetime: ev.end,
+      calendar_id: ev.calendar_id,
+      all_day: ev.all_day,
+      color_hex: ev.color_hex,
+      description: ev.description,
+      location: ev.location,
+      timezone: ev.timezone || settings.timezone,
+    });
+    await refreshEvents();
+    notify("Event duplicated");
+  }
+
   return (
     <div className="app-shell">
       <TopBar
@@ -430,6 +535,12 @@ export function App() {
             tasks={allTasks}
             projects={projects}
             labels={labels}
+            navMode={tasksNav}
+            onChangeNavMode={setTasksNav}
+            layout={tasksLayout}
+            onChangeLayout={setTasksLayout}
+            taskViewMode={settings.task_view_mode}
+            onChangeTaskViewMode={(m) => void updateSettings({ task_view_mode: m })}
             onRefreshAll={async () => {
               await Promise.all([refreshTasks(), refreshEvents()]);
             }}
@@ -438,6 +549,7 @@ export function App() {
             onToggleFavorite={handleToggleFavorite}
             onScheduleTask={handleScheduleTaskQuick}
             onRequestDeleteTask={handleRequestDeleteTask}
+            onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
             notify={notify}
           />
         ) : (
@@ -455,10 +567,12 @@ export function App() {
               onSelectProject={setSelectedProjectId}
               showDone={showDone}
               onToggleShowDone={() => setShowDone((v) => !v)}
+              taskViewMode={settings.task_view_mode}
               tasks={sidebarTasks}
               onQuickAddTask={handleQuickAddTask}
               onToggleTaskDone={handleToggleTaskDone}
               onSelectTask={(task) => setDrawer({ kind: "task", task })}
+              onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
             />
 
             <CalendarView
@@ -475,6 +589,7 @@ export function App() {
               }}
               onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
               onEventClick={(event) => setDrawer({ kind: "event", event })}
+              onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
               onEventDrop={handleMoveOrResize}
               onEventResize={handleMoveOrResize}
               onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
@@ -524,8 +639,160 @@ export function App() {
             await Promise.all([refreshTasks(), refreshEvents()]);
             notify("Task saved");
           }}
+          onSelectTaskById={(taskId) => {
+            const target = allTasks.find((t) => t.id === taskId);
+            if (target) setDrawer({ kind: "task", task: target });
+          }}
           onScheduleTaskQuick={handleScheduleTaskQuick}
           onRequestDeleteTask={handleRequestDeleteTask}
+        />
+      )}
+
+      {contextMenu?.kind === "event" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.event.title}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "edit",
+              label: "Edit event",
+              onSelect: () => setDrawer({ kind: "event", event: contextMenu.event }),
+            },
+            {
+              id: "dup",
+              label: "Duplicate",
+              onSelect: () => void handleDuplicateEvent(contextMenu.event),
+            },
+            ...(contextMenu.event.linked_total_count > 0
+              ? [
+                  {
+                    id: "toggle",
+                    label:
+                      contextMenu.event.completion_state === "all_done"
+                        ? "Reopen linked tasks"
+                        : "Complete linked tasks",
+                    onSelect: () => {
+                      void api
+                        .completeEvent(
+                          contextMenu.event.uid,
+                          contextMenu.event.completion_state !== "all_done",
+                        )
+                        .then(() => Promise.all([refreshEvents(), refreshTasks()]));
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: "del",
+              label: "Delete event",
+              danger: true,
+              onSelect: () => handleRequestDeleteEvent(contextMenu.event),
+            },
+          ]}
+          colorRow={{
+            selectedHex: contextMenu.event.color_hex,
+            onSelect: (hex) => {
+              void api
+                .updateEvent(contextMenu.event.uid, {
+                  calendar_id: contextMenu.event.calendar_id,
+                  color_hex: hex,
+                })
+                .then(async () => {
+                  await refreshEvents();
+                  notify("Color updated");
+                });
+            },
+          }}
+          submenuLabel="Move to calendar"
+          submenuItems={calendars
+            .filter((c) => c.id !== contextMenu.event.calendar_id)
+            .map((c) => ({
+              id: `move-${c.id}`,
+              label: c.name,
+              onSelect: () => {
+                void api
+                  .updateEvent(contextMenu.event.uid, {
+                    calendar_id: contextMenu.event.calendar_id,
+                    target_calendar_id: c.id,
+                  })
+                  .then(async () => {
+                    await refreshEvents();
+                    notify(`Moved to ${c.name}`);
+                  });
+              },
+            }))}
+        />
+      )}
+
+      {contextMenu?.kind === "task" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.task.title}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "edit",
+              label: "Edit task",
+              onSelect: () => setDrawer({ kind: "task", task: contextMenu.task }),
+            },
+            {
+              id: "complete",
+              label: contextMenu.task.done ? "Mark incomplete" : "Mark complete",
+              onSelect: () => void handleToggleTaskDone(contextMenu.task),
+            },
+            {
+              id: "star",
+              label: contextMenu.task.is_favorite ? "Remove favorite" : "Add to favorites",
+              onSelect: () => void handleToggleFavorite(contextMenu.task),
+            },
+            {
+              id: "schedule",
+              label: "Schedule on calendar",
+              onSelect: () => void handleScheduleTaskQuick(contextMenu.task),
+            },
+            {
+              id: "del",
+              label: "Delete task",
+              danger: true,
+              onSelect: () => handleRequestDeleteTask(contextMenu.task),
+            },
+          ]}
+          colorRow={{
+            selectedHex: contextMenu.task.hex_color,
+            onSelect: (hex) => {
+              void api
+                .updateTask(contextMenu.task.id, { hex_color: hex })
+                .then(async () => {
+                  await refreshTasks();
+                  notify("Task color updated");
+                });
+            },
+            onClear: contextMenu.task.hex_color
+              ? () => {
+                  void api
+                    .updateTask(contextMenu.task.id, { hex_color: "" })
+                    .then(() => refreshTasks());
+                }
+              : undefined,
+          }}
+          submenuLabel="Move to project"
+          submenuItems={projects
+            .filter((p) => p.id !== contextMenu.task.project_id)
+            .map((p) => ({
+              id: `proj-${p.id}`,
+              label: p.title,
+              onSelect: () => {
+                void api
+                  .updateTask(contextMenu.task.id, { project_id: p.id })
+                  .then(async () => {
+                    await refreshTasks();
+                    notify(`Moved to ${p.title}`);
+                  });
+              },
+            }))}
         />
       )}
 

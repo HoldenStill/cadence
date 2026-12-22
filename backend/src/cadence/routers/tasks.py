@@ -73,6 +73,14 @@ async def list_project_buckets(
     return await vikunja.list_project_buckets(project_id)
 
 
+@router.get("/projects/{project_id}/kanban-map")
+async def get_project_kanban_map(
+    project_id: int,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    return await vikunja.get_kanban_bucket_map(project_id)
+
+
 @router.post(
     "/projects/{project_id}/buckets",
     response_model=BucketOut,

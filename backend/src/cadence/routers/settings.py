@@ -23,6 +23,7 @@ def _merge_defaults(stored: dict, settings: Settings) -> dict:
         "timezone": stored.get("timezone", settings.cadence_timezone),
         "clock_format": stored.get("clock_format", settings.cadence_clock_format),
         "week_start": stored.get("week_start", settings.cadence_week_start),
+        "task_view_mode": stored.get("task_view_mode", "tree"),
         "hidden_calendars": stored.get("hidden_calendars", []),
     }
 
