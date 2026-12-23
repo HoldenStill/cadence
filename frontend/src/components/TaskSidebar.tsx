@@ -19,6 +19,7 @@ import { isPointInDeleteZone } from "../utils/drag";
 
 interface TaskSidebarProps {
   className?: string;
+  onCloseMobileNav?: () => void;
   calendars: CalendarInfo[];
   hiddenCalendars: string[];
   onToggleCalendar: (id: string) => void;
@@ -43,6 +44,7 @@ interface TaskSidebarProps {
 
 export function TaskSidebar({
   className = "",
+  onCloseMobileNav,
   calendars,
   hiddenCalendars,
   onToggleCalendar,
@@ -157,6 +159,19 @@ export function TaskSidebar({
 
   return (
     <aside className={`sidebar ${className}`}>
+      {onCloseMobileNav && (
+        <div className="mobile-nav-close">
+          <span>Calendars &amp; Tasks</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={onCloseMobileNav}
+            aria-label="Close menu"
+          >
+            <X size={18} />
+          </button>
+        </div>
+      )}
       <div className="sidebar-section">
         <div className="sidebar-header">
           <span>Calendars</span>

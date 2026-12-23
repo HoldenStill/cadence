@@ -1,0 +1,667 @@
+/* ============================================================================
+ * Cadence — Mobile Safari / iOS Responsive Layer (<= 768px)
+ *
+ * Strictly scoped inside @media (max-width: 768px) so the desktop web app
+ * (> 768px) remains 100% unchanged.
+ * ============================================================================ */
+
+/* Hidden on desktop */
+.mobile-bottom-bar,
+.mobile-nav-backdrop,
+.mobile-view-row,
+.mobile-nav-close {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* ------------------------------------------------------------------------
+   * 1. Dynamic viewport, safe areas & iOS Safari polish
+   * ------------------------------------------------------------------------ */
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+    max-width: 100vw;
+    overflow: hidden;
+  }
+
+  /* Kill iOS Safari forced auto-zoom on focused form controls (< 16px) */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Hide old top mobile tabs & desktop rail */
+  .mobile-tabs,
+  .app-rail,
+  .drag-delete-zone {
+    display: none !important;
+  }
+
+  /* Generous touch targets */
+  .btn {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+
+  .btn-icon {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+    padding: 0;
+  }
+
+  .task-check {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+
+  .star-btn {
+    padding: 6px;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 2. Compact iOS Top Bar + second-row segmented view switcher
+   * ------------------------------------------------------------------------ */
+  .topbar {
+    flex-wrap: nowrap;
+    height: auto;
+    min-height: 52px;
+    padding: max(8px, env(safe-area-inset-top)) 10px 8px;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .topbar-left {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .topbar-right {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .brand-mark,
+  .brand-label,
+  .hide-mobile,
+  .topbar-right .btn-primary,
+  .topbar-right .segmented {
+    display: none !important;
+  }
+
+  .topbar-left .btn:not(.btn-icon) {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .topbar-left .btn-icon {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+
+  .current-range-title {
+    font-size: 15px;
+    font-weight: 650;
+    margin-left: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Dedicated clean Calendar Day / Week / Month bar below TopBar */
+  .mobile-view-row {
+    display: flex;
+    padding: 6px 12px 8px;
+    background: var(--rd-surface-glass, var(--bg-surface));
+    border-bottom: 1px solid var(--rd-hairline, var(--border-subtle));
+    flex-shrink: 0;
+  }
+
+  .mobile-view-row .segmented {
+    width: 100%;
+    padding: 3px;
+    border-radius: 10px;
+  }
+
+  .mobile-view-row .segmented button {
+    flex: 1;
+    height: 32px;
+    font-size: 13px;
+    font-weight: 560;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 3. Main workspace leaves space for frosted bottom tab bar
+   * ------------------------------------------------------------------------ */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  .workspace-stage {
+    width: 100%;
+    height: 100%;
+    position: relative;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 4. Calendar View — readable Day, horizontally-scrollable Week, crisp Month
+   * ------------------------------------------------------------------------ */
+  .calendar-pane {
+    width: 100%;
+    height: 100%;
+  }
+
+  .calendar-pane.mobile-hidden {
+    display: none;
+  }
+
+  .calendar-pane .fc .fc-scroller {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .calendar-pane .fc .fc-timegrid-slot {
+    height: 2.3em;
+  }
+
+  .calendar-pane .fc .fc-timegrid-slot-label-cushion {
+    font-size: 11px;
+    padding-right: 4px;
+  }
+
+  .calendar-pane .fc .fc-col-header-cell-cushion {
+    font-size: 11.5px;
+    padding: 8px 2px;
+  }
+
+  .calendar-pane .fc .fc-event {
+    border-radius: 6px;
+    padding: 3px 5px;
+    font-size: 12px;
+  }
+
+  /* Prevent 7-column Week view from collapsing into 48px unreadable slivers */
+  .calendar-pane .fc-timeGridWeek-view .fc-scrollgrid-section-header .fc-scroller > div,
+  .calendar-pane .fc-timeGridWeek-view .fc-scrollgrid-section-body .fc-scroller > div {
+    min-width: 680px;
+  }
+
+  .calendar-pane .fc-timeGridWeek-view .fc-scroller-liquid-absolute {
+    overflow-x: auto !important;
+  }
+
+  /* Keep Month view clean without overflow */
+  .calendar-pane .fc-dayGridMonth-view .fc-daygrid-day-number {
+    font-size: 11px;
+    padding: 3px 4px;
+  }
+
+  .calendar-pane .fc-dayGridMonth-view .fc-event {
+    padding: 1px 4px;
+    font-size: 10.5px;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 5. Slide-Over Navigation Drawers (Calendar Sidebar & Tasks Lists)
+   *    Zero permanently wasted vertical space!
+   * ------------------------------------------------------------------------ */
+  .mobile-nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 65;
+    animation: backdrop-fade-in 160ms var(--ease-out);
+  }
+
+  .sidebar,
+  .tasks-nav {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(86vw, 320px) !important;
+    max-width: 320px !important;
+    height: 100dvh !important;
+    max-height: none !important;
+    border-right: 1px solid var(--border-subtle) !important;
+    border-bottom: none !important;
+    z-index: 70;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 14px 0 40px rgba(0, 0, 0, 0.4);
+    transform: translateX(-105%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 240ms var(--ease-drawer), opacity 180ms ease;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sidebar.mobile-drawer-open,
+  .tasks-nav.mobile-drawer-open {
+    display: flex !important;
+    flex-direction: column;
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sidebar.collapsed {
+    width: min(86vw, 320px) !important;
+    opacity: 0;
+  }
+
+  .sidebar.mobile-hidden {
+    display: flex !important;
+  }
+
+  .mobile-nav-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--rd-hairline, var(--border-subtle));
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 6. Full Tasks Suite — clean single-row filter strip & scroll-snap Kanban
+   * ------------------------------------------------------------------------ */
+  .tasks-suite {
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+
+  .tasks-main {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+
+  .tasks-toolbar {
+    padding: 10px 12px 8px;
+    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tasks-toolbar > div:first-child {
+    justify-content: space-between;
+  }
+
+  /* Single horizontally-scrollable control strip instead of 4 wrapped rows */
+  .tasks-toolbar > div:last-child {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 6px !important;
+  }
+
+  .tasks-toolbar > div:last-child::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tasks-toolbar .search-wrap {
+    flex: 0 0 156px;
+    height: 36px;
+  }
+
+  .tasks-toolbar .search-wrap input {
+    width: 100%;
+  }
+
+  .tasks-toolbar .select-compact {
+    flex: 0 0 auto;
+    height: 36px;
+  }
+
+  .tasks-toolbar .segmented {
+    flex: 0 0 auto;
+  }
+
+  .tasks-toolbar .segmented button {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .tasks-quick-bar {
+    margin: 8px 12px 6px;
+    padding: 6px 8px 6px 12px;
+    min-height: 44px;
+  }
+
+  .tasks-quick-bar .btn-primary {
+    height: 34px !important;
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .tasks-list-scroll {
+    padding: 6px 12px 24px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    gap: 12px;
+  }
+
+  .task-row {
+    padding: 12px;
+    gap: 12px;
+    border-radius: 12px;
+  }
+
+  .task-row-title {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .task-row-actions {
+    gap: 0;
+  }
+
+  .task-row-actions .btn-icon {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+
+  /* Native-feeling scroll-snap Kanban board on mobile */
+  .kanban-board {
+    padding: 8px 14px 20px;
+    gap: 12px;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .kanban-col {
+    width: calc(100vw - 52px);
+    max-width: 320px;
+    scroll-snap-align: center;
+  }
+
+  .kanban-card {
+    padding: 12px;
+  }
+
+  .kanban-add-col {
+    width: calc(100vw - 80px);
+    max-width: 260px;
+    scroll-snap-align: center;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 7. Inspector Sheet & Bottom-Sheet Modals
+   * ------------------------------------------------------------------------ */
+  .inspector-shell {
+    position: fixed;
+    inset: 0;
+    width: 100vw !important;
+    height: 100dvh;
+    z-index: 80;
+    pointer-events: none;
+  }
+
+  .inspector-shell > * {
+    pointer-events: auto;
+  }
+
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.48);
+    z-index: 79;
+  }
+
+  .inspector-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100vw !important;
+    height: 100dvh;
+    border-left: none;
+    z-index: 80;
+  }
+
+  .drawer-header {
+    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+  }
+
+  .drawer-body {
+    padding: 14px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .drawer-footer {
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .swatch-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+
+  /* Modals dock cleanly as iOS bottom sheets */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+    z-index: 90;
+  }
+
+  .modal,
+  .settings-modal {
+    max-width: 100vw !important;
+    width: 100%;
+    max-height: 92dvh;
+    display: flex;
+    flex-direction: column;
+    border-radius: 18px 18px 0 0 !important;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
+  }
+
+  .modal-body,
+  .settings-content {
+    max-height: none !important;
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .modal-footer {
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .settings-layout {
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    max-height: none !important;
+  }
+
+  .settings-sidebar {
+    width: 100% !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    border-right: none !important;
+    border-bottom: 1px solid var(--rd-hairline, var(--border-subtle));
+    padding: 8px 10px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .settings-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-nav-item {
+    width: auto !important;
+    flex-shrink: 0;
+    padding: 7px 11px;
+    font-size: 12.5px;
+  }
+
+  .preset-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .preset-card {
+    padding: 10px;
+  }
+
+  /* Toast floats above bottom tab bar */
+  .toast {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    font-size: 13px;
+  }
+
+  /* Context menu touch sizing */
+  .context-menu {
+    width: min(260px, calc(100vw - 24px));
+  }
+
+  .context-menu-item {
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  /* Login Screen */
+  .login-shell {
+    min-height: 100dvh;
+    padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  }
+
+  .login-card {
+    padding: 24px 20px;
+  }
+
+  /* ------------------------------------------------------------------------
+   * 8. Native iOS-style Frosted Bottom Navigation Bar
+   * ------------------------------------------------------------------------ */
+  .mobile-bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding: 6px 10px env(safe-area-inset-bottom);
+    background: var(--rd-surface-glass, var(--bg-surface));
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid var(--rd-hairline, var(--border-subtle));
+    z-index: 60;
+  }
+
+  .mobile-tab-btn {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 48px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 550;
+    padding: 0;
+    transition: color 130ms ease, transform 120ms var(--ease-out);
+  }
+
+  .mobile-tab-btn:active {
+    transform: scale(0.94);
+  }
+
+  .mobile-tab-btn.active {
+    color: var(--accent-primary);
+  }
+
+  .mobile-tab-icon-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .mobile-tab-badge {
+    position: absolute;
+    top: -5px;
+    right: -10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--accent-primary);
+    color: var(--accent-contrast, #fff);
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-fab-inline {
+    width: 44px;
+    height: 44px;
+    margin: 0 6px;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 14px;
+    background: var(--accent-primary);
+    color: var(--accent-contrast, #fff);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    transition: transform 120ms var(--ease-out);
+  }
+
+  .mobile-fab-inline:active {
+    transform: scale(0.92);
+  }
+}

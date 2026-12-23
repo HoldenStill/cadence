@@ -19,6 +19,7 @@ import {
   Star,
   Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -45,6 +46,8 @@ interface TasksViewProps {
   labels: LabelItem[];
   navMode: TasksNavState;
   onChangeNavMode: (next: TasksNavState) => void;
+  mobileNavOpen?: boolean;
+  onCloseMobileNav?: () => void;
   layout: TasksLayoutMode;
   onChangeLayout: (next: TasksLayoutMode) => void;
   taskViewMode: "tree" | "flat";
@@ -87,6 +90,8 @@ export function TasksView({
   labels,
   navMode,
   onChangeNavMode,
+  mobileNavOpen = false,
+  onCloseMobileNav,
   layout,
   onChangeLayout,
   taskViewMode,
@@ -481,7 +486,20 @@ export function TasksView({
 
   return (
     <div className="tasks-suite">
-      <aside className="tasks-nav">
+      <aside className={`tasks-nav ${mobileNavOpen ? "mobile-drawer-open" : ""}`}>
+        {onCloseMobileNav && (
+          <div className="mobile-nav-close">
+            <span>Lists &amp; Projects</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={onCloseMobileNav}
+              aria-label="Close lists"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        )}
         <div className="sidebar-section">
           <div className="sidebar-header">
             <span>Smart lists</span>
@@ -502,7 +520,10 @@ export function TasksView({
                 key={key}
                 type="button"
                 className={`nav-row ${navMode.kind === "smart" && navMode.key === key ? "active" : ""}`}
-                onClick={() => onChangeNavMode({ kind: "smart", key })}
+                onClick={() => {
+                  onChangeNavMode({ kind: "smart", key });
+                  onCloseMobileNav?.();
+                }}
               >
                 <Icon size={14} />
                 <span style={{ flex: 1, textAlign: "left" }}>{label}</span>
@@ -530,7 +551,10 @@ export function TasksView({
               <div
                 key={p.id}
                 className={`nav-row ${navMode.kind === "project" && navMode.projectId === p.id ? "active" : ""} ${dragOverProjectId === p.id ? "drop-target" : ""}`}
-                onClick={() => onChangeNavMode({ kind: "project", projectId: p.id })}
+                onClick={() => {
+                  onChangeNavMode({ kind: "project", projectId: p.id });
+                  onCloseMobileNav?.();
+                }}
                 onContextMenu={(e) => {
                   if (!onProjectContextMenu) return;
                   e.preventDefault();
@@ -624,7 +648,10 @@ export function TasksView({
               <div
                 key={lbl.id}
                 className={`nav-row ${navMode.kind === "label" && navMode.labelId === lbl.id ? "active" : ""}`}
-                onClick={() => onChangeNavMode({ kind: "label", labelId: lbl.id })}
+                onClick={() => {
+                  onChangeNavMode({ kind: "label", labelId: lbl.id });
+                  onCloseMobileNav?.();
+                }}
                 onContextMenu={(e) => {
                   if (!onLabelContextMenu) return;
                   e.preventDefault();

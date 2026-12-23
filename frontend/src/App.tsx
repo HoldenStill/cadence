@@ -13,6 +13,7 @@ import { isPointInDeleteZone } from "./utils/drag";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
 import { LocalBackendConfirmModal } from "./components/LocalBackendConfirmModal";
 import { LoginScreen } from "./components/LoginScreen";
+import { MobileBottomBar } from "./components/MobileBottomBar";
 import { ScopeDialog } from "./components/ScopeDialog";
 import { ServerOnboarding } from "./components/ServerOnboarding";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
@@ -66,9 +67,10 @@ interface PersistedUIState {
 }
 
 function loadInitialUIState(): PersistedUIState {
+  const isMobileInit = typeof window !== "undefined" && window.innerWidth <= 768;
   const fallback: PersistedUIState = {
     mode: "calendar",
-    view: "timeGridWeek",
+    view: isMobileInit ? "timeGridDay" : "timeGridWeek",
     tasksLayout: "list",
     tasksNav: { kind: "smart", key: "all" },
   };
@@ -140,6 +142,7 @@ export function App() {
   const [range, setRange] = useState<{ start: string; end: string } | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"calendar" | "tasks">(initialUI.mode);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [showDone, setShowDone] = useState(false);
@@ -480,6 +483,7 @@ export function App() {
       }
       if (e.key === "Escape") {
         setContextMenu(null);
+        setMobileNavOpen(false);
         setShowCommand(false);
         setShowSettings(false);
         setShowShares(false);
@@ -1078,6 +1082,31 @@ export function App() {
         onOpenSettings={() => setShowSettings(true)}
       />
 
+      {mode === "calendar" && (
+        <div className="mobile-view-row">
+          <div className="segmented" role="tablist" aria-label="Calendar view">
+            {(
+              [
+                ["timeGridDay", "Day"],
+                ["timeGridWeek", "Week"],
+                ["dayGridMonth", "Month"],
+              ] as const
+            ).map(([vKey, vLabel]) => (
+              <button
+                key={vKey}
+                type="button"
+                role="tab"
+                aria-selected={view === vKey}
+                className={view === vKey ? "active" : ""}
+                onClick={() => changeView(vKey)}
+              >
+                {vLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="mobile-tabs">
         <div className="segmented">
           <button
@@ -1102,6 +1131,14 @@ export function App() {
           </button>
         </div>
       </div>
+
+      {mobileNavOpen && (
+        <div
+          className="mobile-nav-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
       <div className="workspace">
         <AppRail
@@ -1140,6 +1177,8 @@ export function App() {
                 labels={labels}
                 navMode={tasksNav}
                 onChangeNavMode={setTasksNav}
+                mobileNavOpen={mobileNavOpen}
+                onCloseMobileNav={() => setMobileNavOpen(false)}
                 layout={tasksLayout}
                 onChangeLayout={setTasksLayout}
                 taskViewMode={settings.task_view_mode}
@@ -1197,7 +1236,8 @@ export function App() {
               transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
             >
               <TaskSidebar
-                className={`${!sidebarOpen ? "collapsed" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
+                className={`${!sidebarOpen ? "collapsed" : ""} ${mobileNavOpen ? "mobile-drawer-open" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
+                onCloseMobileNav={() => setMobileNavOpen(false)}
                 calendars={calendars}
                 hiddenCalendars={settings.hidden_calendars}
                 onToggleCalendar={(id) => void handleToggleCalendar(id)}
@@ -1770,6 +1810,27 @@ export function App() {
           onClose={() => setPendingDelete(null)}
         />
       )}
+
+      <MobileBottomBar
+        mode={mode}
+        openTaskCount={openTaskCount}
+        navOpen={mobileNavOpen}
+        onSelectMode={(next) => {
+          setMode(next);
+          setMobileTab(next);
+          setMobileNavOpen(false);
+        }}
+        onAdd={() => {
+          setMobileNavOpen(false);
+          if (mode === "calendar") {
+            openNewEventNow();
+          } else {
+            const input = document.querySelector<HTMLInputElement>(".tasks-quick-bar input");
+            input?.focus();
+          }
+        }}
+        onToggleNav={() => setMobileNavOpen((v) => !v)}
+      />
 
       <DragDeleteZone
         active={Boolean(draggingTask || draggingEvent)}
