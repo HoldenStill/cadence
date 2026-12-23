@@ -94,8 +94,8 @@
     gap: 4px;
   }
 
-  .brand-mark,
-  .brand-label,
+  .topbar .brand-mark,
+  .topbar .brand-label,
   .hide-mobile,
   .topbar-right .btn-primary,
   .topbar-right .segmented {
@@ -198,25 +198,41 @@
     font-size: 12px;
   }
 
-  /* Prevent 7-column Week view from collapsing into 48px unreadable slivers */
-  .calendar-pane .fc-timeGridWeek-view .fc-scrollgrid-section-header .fc-scroller > div,
-  .calendar-pane .fc-timeGridWeek-view .fc-scrollgrid-section-body .fc-scroller > div {
+  /* Prevent 7-column Week view from collapsing into 48px unreadable slivers.
+     Scroll the entire scrollgrid (header + time slots + event cols) together. */
+  .calendar-pane .fc-timeGridWeek-view {
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .calendar-pane .fc-timeGridWeek-view .fc-scrollgrid {
     min-width: 680px;
   }
 
-  .calendar-pane .fc-timeGridWeek-view .fc-scroller-liquid-absolute {
-    overflow-x: auto !important;
+  .calendar-pane .fc-timeGridWeek-view .fc-col-header,
+  .calendar-pane .fc-timeGridWeek-view .fc-timegrid-body,
+  .calendar-pane .fc-timeGridWeek-view .fc-timegrid-slots table,
+  .calendar-pane .fc-timeGridWeek-view .fc-timegrid-cols table {
+    min-width: 680px !important;
   }
 
-  /* Keep Month view clean without overflow */
+  /* Keep Month view clean without cramped white border arcs or hidden titles */
   .calendar-pane .fc-dayGridMonth-view .fc-daygrid-day-number {
     font-size: 11px;
     padding: 3px 4px;
   }
 
   .calendar-pane .fc-dayGridMonth-view .fc-event {
-    padding: 1px 4px;
+    padding: 1px 3px;
     font-size: 10.5px;
+    border-left-width: 0 !important;
+    border-radius: 4px;
+  }
+
+  .calendar-pane .fc-dayGridMonth-view .fc-event-check,
+  .calendar-pane .fc-dayGridMonth-view .fc-event-badge {
+    display: none;
   }
 
   /* ------------------------------------------------------------------------
@@ -290,13 +306,26 @@
   .tasks-suite {
     flex-direction: column;
     width: 100%;
+    max-width: 100vw;
     height: 100%;
+    overflow-x: hidden;
   }
 
   .tasks-main {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  .workspace-stage {
+    width: 100%;
+    max-width: 100vw;
+    height: 100%;
+    position: relative;
+    overflow-x: hidden;
   }
 
   .tasks-toolbar {
@@ -304,6 +333,8 @@
     gap: 8px;
     flex-direction: column;
     align-items: stretch;
+    max-width: 100vw;
+    overflow-x: hidden;
   }
 
   .tasks-toolbar > div:first-child {
@@ -371,18 +402,33 @@
   }
 
   .task-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
     padding: 12px;
-    gap: 12px;
+    gap: 8px 10px;
     border-radius: 12px;
+  }
+
+  .task-row-main {
+    flex: 1 1 calc(100% - 40px);
+    min-width: 0;
   }
 
   .task-row-title {
     font-size: 15px;
     line-height: 1.35;
+    word-break: break-word;
+  }
+
+  .task-row .due-pill,
+  .task-row .star-btn,
+  .task-row-actions {
+    margin-top: 2px;
   }
 
   .task-row-actions {
-    gap: 0;
+    gap: 2px;
+    margin-left: auto;
   }
 
   .task-row-actions .btn-icon {
@@ -575,6 +621,12 @@
 
   .login-card {
     padding: 24px 20px;
+  }
+
+  .login-card .input,
+  .login-card .btn-primary {
+    height: 42px;
+    min-height: 42px;
   }
 
   /* ------------------------------------------------------------------------

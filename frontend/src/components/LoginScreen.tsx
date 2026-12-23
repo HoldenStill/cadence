@@ -39,7 +39,10 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         <label className="field">
           <span className="field-label">Password</span>
           <input
+            id="cadence-password"
+            name="password"
             type="password"
+            autoComplete="current-password"
             className="input input-full"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
