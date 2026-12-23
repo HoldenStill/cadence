@@ -6,15 +6,24 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version string (e.g. 0.1.0)"
+        description: "Version string (e.g. 0.1.2)"
         required: false
-        default: "0.1.0"
+        default: "0.1.2"
+      build_desktop:
+        description: "Build Tauri desktop installers"
+        type: boolean
+        default: true
+      build_backend_packs:
+        description: "Build optional PyInstaller Local Backend packs"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
   build-backend-packs:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_backend_packs }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +69,7 @@ jobs:
 
   merge-pack-manifest:
     needs: build-backend-packs
+    if: ${{ needs.build-backend-packs.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -101,6 +111,7 @@ jobs:
 
   build-desktop:
     needs: create-release
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_desktop }}
     strategy:
       fail-fast: false
       matrix:
@@ -160,7 +171,7 @@ jobs:
 
   attach-backend-packs:
     needs: [merge-pack-manifest, build-desktop]
-    if: ${{ !cancelled() && needs.build-desktop.result == 'success' }}
+    if: ${{ !cancelled() && (needs.build-desktop.result == 'success' || needs.build-desktop.result == 'skipped') && (needs.merge-pack-manifest.result == 'success' || needs.merge-pack-manifest.result == 'skipped') && (needs.build-desktop.result == 'success' || needs.merge-pack-manifest.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

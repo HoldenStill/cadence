@@ -2,8 +2,17 @@ name: Publish Cadence Docker Image
 
 on:
   push:
+    branches: ["main"]
+    paths:
+      - "backend/**"
+      - "frontend/**"
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag_latest:
+        description: "Also update :latest tag"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -37,7 +46,7 @@ jobs:
         with:
           images: ${{ steps.meta_name.outputs.image }}
           tags: |
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' || inputs.tag_latest == true }}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
 
