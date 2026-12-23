@@ -182,6 +182,22 @@ cd ../frontend
 npx tsc --noEmit && npm run lint && npm run build
 ```
 
+## Releases & CI/CD
+
+Docker image publishing and desktop releases are decoupled so routine web/mobile fixes update `ghcr.io/holdenstill/cadence:latest` without triggering expensive desktop matrix builds.
+
+| Action | Docker (`ghcr.io/...:latest`) | Desktop Installers | Local Backend Packs |
+| :--- | :--- | :--- | :--- |
+| Push to `main` touching `backend/**` or `frontend/**` | **Auto-builds `:latest`** | Skipped | Skipped |
+| Push to `main` touching docs / `desktop/` / CI only | Skipped | Skipped | Skipped |
+| Push to `main` with `[skip ci]` | Skipped | Skipped | Skipped |
+| Push a `v*` tag (`python scripts/release.py X.Y.Z`) | Builds `:latest` + `:X.Y.Z` | Builds & publishes | Builds & attaches |
+| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` | Toggle `build_backend_packs` |
+| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (toggle `tag_latest`) | — | — |
+
+- Use `gh workflow run docker-publish.yml --ref main` to rebuild the Docker image on demand.
+- Uncheck `build_backend_packs` when running a UI-only desktop build manually to skip the 4 PyInstaller pack runners.
+
 ## Documentation Index
 - [`truenas_setup.md`](truenas_setup.md) — TrueNAS SCALE deployment guide (Compose YAML & Custom App UI)
 - [`docs/GOALS.md`](docs/GOALS.md) — Core goals, constraints & non-goals
