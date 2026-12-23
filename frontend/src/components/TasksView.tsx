@@ -16,6 +16,7 @@ import {
   Plus,
   Repeat,
   Search,
+  SlidersHorizontal,
   Star,
   Tag,
   Trash2,
@@ -117,6 +118,15 @@ export function TasksView({
   const [groupBy, setGroupBy] = useState<TaskGroupKey>("none");
   const [quickTitle, setQuickTitle] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      sortBy !== "due_date" ||
+      groupBy !== "none" ||
+      taskViewMode !== "tree" ||
+      layout !== "list",
+  );
 
   // Project/Label inline creation
   const [addingProject, setAddingProject] = useState(false);
@@ -715,15 +725,27 @@ export function TasksView({
       </aside>
 
       <main className="tasks-main">
-        <div className="tasks-toolbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 650, letterSpacing: "-0.02em" }}>
-              {headerTitle}
-            </h2>
-            <span className="nav-count tabular">{filteredTasks.length}</span>
+        <div className={`tasks-toolbar ${mobileFiltersOpen ? "mobile-filters-open" : ""}`}>
+          <div className="tasks-toolbar-head" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 650, letterSpacing: "-0.02em" }}>
+                {headerTitle}
+              </h2>
+              <span className="nav-count tabular">{filteredTasks.length}</span>
+            </div>
+            <button
+              type="button"
+              className={`btn btn-ghost btn-icon mobile-only-btn mobile-filters-toggle ${mobileFiltersOpen ? "active" : ""}`}
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              aria-expanded={mobileFiltersOpen}
+              aria-label="Toggle filters, sort, and view options"
+            >
+              <SlidersHorizontal size={17} />
+              {hasActiveFilters && <span className="mobile-filter-dot" aria-hidden="true" />}
+            </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div className="tasks-toolbar-controls" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div className="search-wrap">
               <Search size={13} style={{ color: "var(--text-muted)" }} />
               <input
