@@ -15,12 +15,14 @@ import {
 import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
 import { formatEstimate, minutesToDuration } from "../utils/rrule";
+import { isPointInDeleteZone } from "../utils/drag";
 
 interface TaskSidebarProps {
   className?: string;
   calendars: CalendarInfo[];
   hiddenCalendars: string[];
   onToggleCalendar: (id: string) => void;
+  onCalendarContextMenu?: (cal: CalendarInfo, x: number, y: number) => void;
   onCreateCalendar: (name: string, colorHex: string) => Promise<void>;
   onUpdateCalendar: (id: string, name: string, colorHex: string) => Promise<void>;
   onDeleteCalendar: (id: string) => Promise<void>;
@@ -35,6 +37,8 @@ interface TaskSidebarProps {
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onSelectTask: (task: TaskItem) => void;
   onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
+  onTaskDragChange?: (task: TaskItem | null) => void;
+  onTaskDragDelete?: (task: TaskItem) => void;
 }
 
 export function TaskSidebar({
@@ -42,6 +46,7 @@ export function TaskSidebar({
   calendars,
   hiddenCalendars,
   onToggleCalendar,
+  onCalendarContextMenu,
   onCreateCalendar,
   onUpdateCalendar,
   onDeleteCalendar,
@@ -56,6 +61,8 @@ export function TaskSidebar({
   onToggleTaskDone,
   onSelectTask,
   onTaskContextMenu,
+  onTaskDragChange,
+  onTaskDragDelete,
 }: TaskSidebarProps) {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [addingCal, setAddingCal] = useState(false);
@@ -177,6 +184,12 @@ export function TaskSidebar({
                 aria-checked={visible}
                 tabIndex={0}
                 onClick={() => onToggleCalendar(cal.id)}
+                onContextMenu={(e) => {
+                  if (!onCalendarContextMenu) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCalendarContextMenu(cal, e.clientX, e.clientY);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === " " || e.key === "Enter") {
                     e.preventDefault();
@@ -299,8 +312,36 @@ export function TaskSidebar({
                 data-task-title={task.title}
                 data-task-estimate={String(task.estimate_minutes || 60)}
                 onClick={() => onSelectTask(task)}
+                onPointerDown={(downEvent) => {
+                  if (downEvent.button !== 0 || !onTaskDragChange) return;
+                  const startX = downEvent.clientX;
+                  const startY = downEvent.clientY;
+                  let started = false;
+                  const onMove = (moveEvent: PointerEvent) => {
+                    if (
+                      !started &&
+                      Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 6
+                    ) {
+                      started = true;
+                      onTaskDragChange(task);
+                    }
+                  };
+                  const onUp = (upEvent: PointerEvent) => {
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                    if (started) {
+                      onTaskDragChange(null);
+                      if (isPointInDeleteZone(upEvent.clientX, upEvent.clientY)) {
+                        onTaskDragDelete?.(task);
+                      }
+                    }
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   onTaskContextMenu(task, e.clientX, e.clientY);
                 }}
               >

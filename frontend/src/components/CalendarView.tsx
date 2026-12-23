@@ -1,8 +1,13 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
-import interactionPlugin, { type DropArg } from "@fullcalendar/interaction";
+import interactionPlugin, {
+  type DropArg,
+  type EventDragStartArg,
+  type EventDragStopArg,
+  type EventResizeDoneArg,
+} from "@fullcalendar/interaction";
 import type {
   DateSelectArg,
   DatesSetArg,
@@ -10,8 +15,8 @@ import type {
   EventContentArg,
   EventDropArg,
   EventInput,
+  EventMountArg,
 } from "@fullcalendar/core";
-import type { EventResizeDoneArg } from "@fullcalendar/interaction";
 import { Check, Link2, Repeat } from "lucide-react";
 import type { CalendarEventItem, CalendarViewMode, UISettings } from "../types";
 
@@ -23,10 +28,13 @@ interface CalendarViewProps {
   events: CalendarEventItem[];
   onDatesSet: (startIso: string, endIso: string, title: string) => void;
   onSelectSlot: (startIso: string, endIso: string, allDay: boolean) => void;
+  onSlotContextMenu?: (x: number, y: number, startIso?: string) => void;
   onEventClick: (eventItem: CalendarEventItem) => void;
   onEventContextMenu: (eventItem: CalendarEventItem, x: number, y: number) => void;
   onEventDrop: (eventItem: CalendarEventItem, newStart: string, newEnd: string) => void;
   onEventResize: (eventItem: CalendarEventItem, newStart: string, newEnd: string) => void;
+  onEventDragStart?: (eventItem: CalendarEventItem) => void;
+  onEventDragStop?: (eventItem: CalendarEventItem, clientX: number, clientY: number) => void;
   onExternalTaskDrop: (taskId: number, startIso: string) => void;
   onToggleEventComplete: (eventItem: CalendarEventItem) => void;
 }
@@ -39,13 +47,18 @@ export function CalendarView({
   events,
   onDatesSet,
   onSelectSlot,
+  onSlotContextMenu,
   onEventClick,
   onEventContextMenu,
   onEventDrop,
   onEventResize,
+  onEventDragStart,
+  onEventDragStop,
   onExternalTaskDrop,
   onToggleEventComplete,
 }: CalendarViewProps) {
+  const ctxHandlersRef = useRef(new WeakMap<HTMLElement, (e: MouseEvent) => void>());
+
   const fcEvents: EventInput[] = useMemo(
     () =>
       events.map((ev) => {
@@ -94,10 +107,57 @@ export function CalendarView({
     if (item.is_recurring) arg.revert();
   }
 
+  function handleEventDragStart(arg: EventDragStartArg) {
+    const item = arg.event.extendedProps.item as CalendarEventItem | undefined;
+    if (item) onEventDragStart?.(item);
+  }
+
+  function handleEventDragStop(arg: EventDragStopArg) {
+    const item = arg.event.extendedProps.item as CalendarEventItem | undefined;
+    if (item) onEventDragStop?.(item, arg.jsEvent.clientX, arg.jsEvent.clientY);
+  }
+
   function handleDrop(arg: DropArg) {
     const taskIdStr = arg.draggedEl.getAttribute("data-task-id");
     if (!taskIdStr) return;
     onExternalTaskDrop(Number(taskIdStr), arg.date.toISOString());
+  }
+
+  function handleEventDidMount(arg: EventMountArg) {
+    const item = arg.event.extendedProps.item as CalendarEventItem | undefined;
+    if (!item) return;
+    const listener = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onEventContextMenu(item, e.clientX, e.clientY);
+    };
+    arg.el.addEventListener("contextmenu", listener);
+    ctxHandlersRef.current.set(arg.el, listener);
+  }
+
+  function handleEventWillUnmount(arg: EventMountArg) {
+    const listener = ctxHandlersRef.current.get(arg.el);
+    if (listener) {
+      arg.el.removeEventListener("contextmenu", listener);
+      ctxHandlersRef.current.delete(arg.el);
+    }
+  }
+
+  function handleContainerContextMenu(e: React.MouseEvent<HTMLElement>) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".fc-event")) return;
+    if (!onSlotContextMenu) return;
+    e.preventDefault();
+    const cell = target?.closest("[data-date]");
+    const dateAttr = cell?.getAttribute("data-date") || undefined;
+    const slotTime = target?.closest("[data-time]")?.getAttribute("data-time") || undefined;
+    let startIso: string | undefined;
+    if (dateAttr && slotTime) {
+      startIso = `${dateAttr}T${slotTime}`;
+    } else if (dateAttr) {
+      startIso = dateAttr.includes("T") ? dateAttr : `${dateAttr}T09:00:00`;
+    }
+    onSlotContextMenu(e.clientX, e.clientY, startIso);
   }
 
   function renderEventContent(arg: EventContentArg) {
@@ -107,14 +167,7 @@ export function CalendarView({
     const isAllDone = item.completion_state === "all_done";
 
     return (
-      <div
-        className={`fc-event-inner ${isAllDone ? "is-done" : ""}`}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onEventContextMenu(item, e.clientX, e.clientY);
-        }}
-      >
+      <div className={`fc-event-inner ${isAllDone ? "is-done" : ""}`}>
         {hasLinks && (
           <button
             type="button"
@@ -144,7 +197,7 @@ export function CalendarView({
   }
 
   return (
-    <main className={`calendar-pane ${className}`}>
+    <main className={`calendar-pane ${className}`} onContextMenu={handleContainerContextMenu}>
       <FullCalendar
         ref={calendarRef}
         plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
@@ -180,6 +233,10 @@ export function CalendarView({
         eventClick={handleEventClick}
         eventDrop={handleEventDrop}
         eventResize={handleEventResize}
+        eventDragStart={handleEventDragStart}
+        eventDragStop={handleEventDragStop}
+        eventDidMount={handleEventDidMount}
+        eventWillUnmount={handleEventWillUnmount}
         drop={handleDrop}
         eventContent={renderEventContent}
       />

@@ -13,6 +13,7 @@ export interface DesktopSettings {
   local_auto_start: boolean;
   local_expose_caldav: boolean;
   local_expose_mcp: boolean;
+  sync_interval_seconds: number;
 }
 
 export type ProfileKind = "remote" | "local";

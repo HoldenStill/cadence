@@ -21,6 +21,8 @@ pub struct DesktopSettings {
     pub local_auto_start: bool,
     pub local_expose_caldav: bool,
     pub local_expose_mcp: bool,
+    /// Seconds between background sync / outbox replay runs (0 = manual only).
+    pub sync_interval_seconds: u32,
 }
 
 impl Default for DesktopSettings {
@@ -40,6 +42,7 @@ impl Default for DesktopSettings {
             local_auto_start: false,
             local_expose_caldav: false,
             local_expose_mcp: false,
+            sync_interval_seconds: 45,
         }
     }
 }

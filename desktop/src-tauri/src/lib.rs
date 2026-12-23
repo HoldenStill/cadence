@@ -112,6 +112,7 @@ fn save_desktop_settings(
     if let Ok(mut s) = state.settings.lock() {
         *s = updates.clone();
     }
+    state.sync_notify.notify_one();
     Ok(updates)
 }
 
@@ -667,13 +668,23 @@ pub fn run() {
             let _ = tray::build_tray(app.handle());
             let _ = reregister_shortcut(app.handle(), &loaded_settings);
 
-            // Background sync loop
+            // Background sync loop (honors configurable sync_interval_seconds; 0 = manual only)
             let sync_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::select! {
-                        _ = sync_notify.notified() => {}
-                        _ = tokio::time::sleep(Duration::from_secs(45)) => {}
+                    let interval_secs = sync_handle
+                        .state::<AppState>()
+                        .settings
+                        .lock()
+                        .map(|s| s.sync_interval_seconds)
+                        .unwrap_or(45);
+                    if interval_secs == 0 {
+                        sync_notify.notified().await;
+                    } else {
+                        tokio::select! {
+                            _ = sync_notify.notified() => {}
+                            _ = tokio::time::sleep(Duration::from_secs(interval_secs as u64)) => {}
+                        }
                     }
                     let st = sync_handle.state::<AppState>();
                     let (Some(profile), Some(db)) = (st.active_profile(), st.open_active_db()) else {

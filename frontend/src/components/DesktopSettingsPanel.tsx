@@ -134,7 +134,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
     try {
       const st = await desktop.stopLocalBackend();
       setBackendStatus(st);
-      notify("Local backend stopped (memory reclaimed)");
+      notify("Local backend stopped");
     } finally {
       setBusyBackend(false);
     }
@@ -293,7 +293,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
 
       {/* Opt-In Local Backend */}
       <section className="field">
-        <span className="field-label">Standalone Local Backend (Opt-In)</span>
+        <span className="field-label">Local Backend</span>
         <div
           style={{
             padding: 10,
@@ -404,7 +404,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
           </button>
         </div>
         {outbox.length === 0 ? (
-          <span className="settings-hint">All offline changes are synced.</span>
+          <span className="settings-hint">Synced</span>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 140, overflow: "auto" }}>
             {outbox.map((item) => (
@@ -465,7 +465,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
 
       {/* Export / Import */}
       <section className="field">
-        <span className="field-label">Profile Portability (One-Way Bundle)</span>
+        <span className="field-label">Profile Backup</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn" onClick={() => void handleExport()}>
             <Upload size={13} /> Export Bundle…
@@ -485,7 +485,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
             checked={settings.close_to_tray}
             onChange={(e) => void updateDesktopSetting("close_to_tray", e.target.checked)}
           />
-          Close to tray (destroys window to drop idle RAM to ~5–10 MB)
+          Close to tray
         </label>
 
         <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 8, alignItems: "center" }}>
@@ -511,7 +511,7 @@ export function DesktopSettingsPanel({ notify, onProfileSwitched }: DesktopSetti
             checked={settings.notifications_enabled}
             onChange={(e) => void updateDesktopSetting("notifications_enabled", e.target.checked)}
           />
-          Desktop reminders (runs in background even when window is closed)
+          Desktop reminders
         </label>
 
         {settings.notifications_enabled && (

@@ -64,6 +64,14 @@ interface TasksViewProps {
   onScheduleTask: (task: TaskItem) => Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
   onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
+  onProjectContextMenu?: (project: ProjectInfo, x: number, y: number) => void;
+  onLabelContextMenu?: (label: LabelItem, x: number, y: number) => void;
+  onTaskDragChange?: (task: TaskItem | null) => void;
+  onMoveTaskBucket?: (
+    task: TaskItem,
+    bucket: BucketItem,
+    prevBucketId: number,
+  ) => void;
   notify: (msg: string) => void;
 }
 
@@ -93,6 +101,10 @@ export function TasksView({
   onScheduleTask,
   onRequestDeleteTask,
   onTaskContextMenu,
+  onProjectContextMenu,
+  onLabelContextMenu,
+  onTaskDragChange,
+  onMoveTaskBucket,
   notify,
 }: TasksViewProps) {
   const [search, setSearch] = useState("");
@@ -410,9 +422,12 @@ export function TasksView({
     setDragOverBucketId(null);
     if (!draggedTaskId) return;
     const taskId = draggedTaskId;
+    const task = tasks.find((t) => t.id === taskId);
     setDraggedTaskId(null);
+    onTaskDragChange?.(null);
 
     const prevMap = kanbanMap;
+    const prevBucketId = taskBucketLookup.get(taskId) || task?.bucket_id || 0;
     setKanbanMap((prev) => {
       const next: Record<string, number[]> = {};
       for (const [k, ids] of Object.entries(prev)) {
@@ -422,6 +437,10 @@ export function TasksView({
       next[key] = [...(next[key] || []), taskId];
       return next;
     });
+
+    if (task && onMoveTaskBucket) {
+      onMoveTaskBucket(task, bucket, prevBucketId);
+    }
 
     await onOptimisticTaskPatch(
       taskId,
@@ -449,6 +468,7 @@ export function TasksView({
     if (!draggedTaskId) return;
     const taskId = draggedTaskId;
     setDraggedTaskId(null);
+    onTaskDragChange?.(null);
     const task = tasks.find((t) => t.id === taskId);
     if (!task || task.project_id === project.id) return;
     await onOptimisticTaskPatch(
@@ -511,6 +531,12 @@ export function TasksView({
                 key={p.id}
                 className={`nav-row ${navMode.kind === "project" && navMode.projectId === p.id ? "active" : ""} ${dragOverProjectId === p.id ? "drop-target" : ""}`}
                 onClick={() => onChangeNavMode({ kind: "project", projectId: p.id })}
+                onContextMenu={(e) => {
+                  if (!onProjectContextMenu) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onProjectContextMenu(p, e.clientX, e.clientY);
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   if (dragOverProjectId !== p.id) setDragOverProjectId(p.id);
@@ -599,6 +625,12 @@ export function TasksView({
                 key={lbl.id}
                 className={`nav-row ${navMode.kind === "label" && navMode.labelId === lbl.id ? "active" : ""}`}
                 onClick={() => onChangeNavMode({ kind: "label", labelId: lbl.id })}
+                onContextMenu={(e) => {
+                  if (!onLabelContextMenu) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onLabelContextMenu(lbl, e.clientX, e.clientY);
+                }}
                 role="button"
                 tabIndex={0}
               >
@@ -772,7 +804,10 @@ export function TasksView({
                     onDragLeave={() => {
                       if (dragOverBucketId === bucket.id) setDragOverBucketId(null);
                     }}
-                    onDrop={() => void handleDropOnBucket(bucket)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      void handleDropOnBucket(bucket);
+                    }}
                   >
                     <div className="kanban-col-header">
                       <span>{bucket.title}</span>
@@ -793,11 +828,17 @@ export function TasksView({
                             className="kanban-card"
                             style={cardStyle}
                             draggable
-                            onDragStart={() => setDraggedTaskId(task.id)}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData("text/plain", String(task.id));
+                              e.dataTransfer.effectAllowed = "move";
+                              setDraggedTaskId(task.id);
+                              onTaskDragChange?.(task);
+                            }}
                             onDragEnd={() => {
                               setDraggedTaskId(null);
                               setDragOverBucketId(null);
                               setDragOverProjectId(null);
+                              onTaskDragChange?.(null);
                             }}
                             onClick={() => onSelectTask(task)}
                             onContextMenu={(e) => {
@@ -914,10 +955,16 @@ export function TasksView({
                         className={`task-row ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
                         style={rowStyle}
                         draggable
-                        onDragStart={() => setDraggedTaskId(task.id)}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData("text/plain", String(task.id));
+                          e.dataTransfer.effectAllowed = "move";
+                          setDraggedTaskId(task.id);
+                          onTaskDragChange?.(task);
+                        }}
                         onDragEnd={() => {
                           setDraggedTaskId(null);
                           setDragOverProjectId(null);
+                          onTaskDragChange?.(null);
                         }}
                         onClick={() => onSelectTask(task)}
                         onContextMenu={(e) => {

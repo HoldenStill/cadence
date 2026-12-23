@@ -305,7 +305,7 @@ function EventInspector({
             <span className="field-label">Description</span>
             <textarea
               className="textarea"
-              placeholder="Synced in .ics DESCRIPTION"
+              placeholder="Description..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -316,7 +316,7 @@ function EventInspector({
               <span className="field-label">Private notes</span>
               <textarea
                 className="textarea"
-                placeholder="Stored locally in Cadence overlay"
+                placeholder="Private notes..."
                 value={notesMd}
                 onChange={(e) => setNotesMd(e.target.value)}
               />

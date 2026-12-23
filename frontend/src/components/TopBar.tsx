@@ -11,14 +11,17 @@ import {
 import { motion } from "motion/react";
 import { desktop, isTauriRuntime, type SyncStatusSnapshot } from "../desktop/bridge";
 import { SyncStatusPill } from "./SyncStatusPill";
+import { UpNextChip } from "./UpNextChip";
 import { WindowControls } from "./WindowControls";
-import type { AppMode, CalendarViewMode } from "../types";
+import type { AppMode, CalendarEventItem, CalendarViewMode } from "../types";
 
 interface TopBarProps {
   mode: AppMode;
   title: string;
   view: CalendarViewMode;
   theme: "dark" | "light";
+  events?: CalendarEventItem[];
+  onSelectEvent?: (ev: CalendarEventItem) => void;
   syncStatus?: SyncStatusSnapshot | null;
   onOpenSyncSettings?: () => void;
   onToggleSidebar: () => void;
@@ -37,6 +40,8 @@ export function TopBar({
   title,
   view,
   theme,
+  events = [],
+  onSelectEvent,
   syncStatus,
   onOpenSyncSettings,
   onToggleSidebar,
@@ -115,6 +120,9 @@ export function TopBar({
       )}
 
       <div className="topbar-right">
+        {onSelectEvent && events.length > 0 && (
+          <UpNextChip events={events} onSelectEvent={onSelectEvent} />
+        )}
         {syncStatus && onOpenSyncSettings && (
           <SyncStatusPill status={syncStatus} onClick={onOpenSyncSettings} />
         )}

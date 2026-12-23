@@ -8,6 +8,8 @@ import { CalendarView } from "./components/CalendarView";
 import { CommandPalette } from "./components/CommandPalette";
 import { ContextMenu } from "./components/ContextMenu";
 import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
+import { DragDeleteZone } from "./components/DragDeleteZone";
+import { isPointInDeleteZone } from "./utils/drag";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
 import { LocalBackendConfirmModal } from "./components/LocalBackendConfirmModal";
 import { LoginScreen } from "./components/LoginScreen";
@@ -20,6 +22,7 @@ import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
 import { clearSnapshot, loadSnapshot, saveSnapshot } from "./utils/cache";
 import { applyThemeSettings } from "./utils/theme";
+import { useUndoHistory } from "./utils/useUndoHistory";
 import type {
   AppMode,
   CalendarEventItem,
@@ -50,6 +53,7 @@ const DEFAULT_SETTINGS: UISettings = {
   default_project_id: null,
   task_view_mode: "tree",
   hidden_calendars: [],
+  sync_interval_seconds: 45,
 };
 
 const NAV_STORAGE_KEY = "cadence_ui_state";
@@ -144,11 +148,21 @@ export function App() {
   const [showCommand, setShowCommand] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showShares, setShowShares] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; undoId?: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [manualSyncing, setManualSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [draggingTask, setDraggingTask] = useState<TaskItem | null>(null);
+  const [draggingEvent, setDraggingEvent] = useState<CalendarEventItem | null>(null);
+  const pendingSoftDeletesRef = useRef<Map<string, { timer: number; commit: () => void }>>(new Map());
 
   const [contextMenu, setContextMenu] = useState<
     | { kind: "event"; event: CalendarEventItem; x: number; y: number }
     | { kind: "task"; task: TaskItem; x: number; y: number }
+    | { kind: "slot"; x: number; y: number; startIso?: string }
+    | { kind: "calendar"; calendar: CalendarInfo; x: number; y: number }
+    | { kind: "project"; project: ProjectInfo; x: number; y: number }
+    | { kind: "label"; label: LabelItem; x: number; y: number }
     | null
   >(null);
 
@@ -183,11 +197,32 @@ export function App() {
     }
   }, [mode, view, tasksLayout, tasksNav]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((cur) => (cur === msg ? null : cur));
-    }, 2600);
+  const notify = useCallback((msg: string, undoId?: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ msg, undoId });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur?.msg === msg ? null : cur));
+    }, undoId ? 6000 : 2600);
+  }, []);
+
+  const undoHistory = useUndoHistory(authenticated, (m) => notify(m));
+
+  // Flush any pending soft-deletes if user closes the tab/window inside the 6s grace window
+  useEffect(() => {
+    const refMap = pendingSoftDeletesRef.current;
+    function flushPending() {
+      for (const item of refMap.values()) {
+        window.clearTimeout(item.timer);
+        item.commit();
+      }
+      refMap.clear();
+    }
+    window.addEventListener("beforeunload", flushPending);
+    return () => {
+      window.removeEventListener("beforeunload", flushPending);
+    };
   }, []);
 
   useEffect(() => {
@@ -280,6 +315,59 @@ export function App() {
     void refreshTasks();
   }, [authenticated, refreshBootstrap, refreshTasks]);
 
+  // Unified background pull loop honoring settings.sync_interval_seconds (0 = manual only)
+  useEffect(() => {
+    if (!authenticated) return;
+    const secs = settings.sync_interval_seconds ?? 45;
+    if (secs <= 0) return;
+
+    const runPull = () => {
+      if (document.hidden) return;
+      if (isTauriRuntime() && syncStatus && !syncStatus.online) return;
+      void Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]).then(
+        () => setLastSyncedAt(Date.now()),
+      );
+    };
+
+    const intervalId = window.setInterval(runPull, secs * 1000);
+    const onVisibility = () => {
+      if (!document.hidden) runPull();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [
+    authenticated,
+    settings.sync_interval_seconds,
+    syncStatus,
+    refreshBootstrap,
+    refreshTasks,
+    refreshEvents,
+  ]);
+
+  const handleManualSync = useCallback(async () => {
+    if (manualSyncing) return;
+    setManualSyncing(true);
+    try {
+      if (isTauriRuntime()) desktop.triggerSync();
+      const stats = await api.forceSync();
+      await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
+      setLastSyncedAt(Date.now());
+      const pruned = stats.links_pruned + stats.task_links_pruned;
+      notify(
+        pruned > 0
+          ? `Synced (${pruned} stale link${pruned === 1 ? "" : "s"} pruned)`
+          : `Synced in ${stats.duration_ms}ms`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Sync failed");
+    } finally {
+      setManualSyncing(false);
+    }
+  }, [manualSyncing, refreshBootstrap, refreshTasks, refreshEvents, notify]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const unsubs: (() => void)[] = [];
@@ -359,6 +447,12 @@ export function App() {
         const saved = await api.updateSettings(updates);
         setSettings(saved);
         saveSnapshot({ settings: saved });
+        if (isTauriRuntime() && updates.sync_interval_seconds !== undefined) {
+          void desktop
+            .getSettings()
+            .then((ds) => desktop.saveSettings({ ...ds, sync_interval_seconds: saved.sync_interval_seconds }))
+            .catch(() => {});
+        }
       } catch (err) {
         if (prevSettings) setSettings(prevSettings);
         notify(err instanceof Error ? err.message : "Failed to save settings");
@@ -548,34 +642,50 @@ export function App() {
   }
 
   async function handleToggleTaskDone(task: TaskItem) {
-    const nextDone = !task.done;
+    const prevDone = task.done;
+    const nextDone = !prevDone;
+    const applyLocalDone = (doneVal: boolean) => {
+      setAllTasks((cur) => {
+        const next = cur.map((t) => (t.id === task.id ? { ...t, done: doneVal } : t));
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+      if (task.linked_events.length > 0) {
+        setEvents((cur) =>
+          cur.map((ev) => {
+            if (!ev.linked_tasks.some((lt) => lt.task_id === task.id)) return ev;
+            const updatedLinked = ev.linked_tasks.map((lt) =>
+              lt.task_id === task.id ? { ...lt, done: doneVal } : lt,
+            );
+            const doneCount = updatedLinked.filter((lt) => lt.done).length;
+            const completion_state =
+              doneCount === 0
+                ? "open"
+                : doneCount === updatedLinked.length
+                  ? "all_done"
+                  : "partial";
+            return { ...ev, linked_tasks: updatedLinked, linked_done_count: doneCount, completion_state };
+          }),
+        );
+      }
+    };
+
+    applyLocalDone(nextDone);
     const prevTasks = allTasks;
     const prevEvents = events;
-    setAllTasks((cur) => {
-      const next = cur.map((t) => (t.id === task.id ? { ...t, done: nextDone } : t));
-      saveSnapshot({ tasks: next });
-      return next;
-    });
-    if (task.linked_events.length > 0) {
-      setEvents((cur) =>
-        cur.map((ev) => {
-          if (!ev.linked_tasks.some((lt) => lt.task_id === task.id)) return ev;
-          const updatedLinked = ev.linked_tasks.map((lt) =>
-            lt.task_id === task.id ? { ...lt, done: nextDone } : lt,
-          );
-          const doneCount = updatedLinked.filter((lt) => lt.done).length;
-          const completion_state =
-            doneCount === 0
-              ? "open"
-              : doneCount === updatedLinked.length
-                ? "all_done"
-                : "partial";
-          return { ...ev, linked_tasks: updatedLinked, linked_done_count: doneCount, completion_state };
-        }),
-      );
-    }
     try {
       await api.completeTask(task.id, nextDone);
+      undoHistory.push({
+        label: nextDone ? `Complete "${task.title}"` : `Reopen "${task.title}"`,
+        undo: async () => {
+          applyLocalDone(prevDone);
+          await api.completeTask(task.id, prevDone);
+        },
+        redo: async () => {
+          applyLocalDone(nextDone);
+          await api.completeTask(task.id, nextDone);
+        },
+      });
     } catch (err) {
       setAllTasks(prevTasks);
       setEvents(prevEvents);
@@ -584,11 +694,24 @@ export function App() {
   }
 
   async function handleToggleFavorite(task: TaskItem) {
+    const prevFav = task.is_favorite;
+    const nextFav = !prevFav;
     await optimisticPatchTask(
       task.id,
-      { is_favorite: !task.is_favorite },
-      () => api.updateTask(task.id, { is_favorite: !task.is_favorite }),
+      { is_favorite: nextFav },
+      () => api.updateTask(task.id, { is_favorite: nextFav }),
     );
+    undoHistory.push({
+      label: nextFav ? `Favorite "${task.title}"` : `Unfavorite "${task.title}"`,
+      undo: async () => {
+        setAllTasks((cur) => cur.map((t) => (t.id === task.id ? { ...t, is_favorite: prevFav } : t)));
+        await api.updateTask(task.id, { is_favorite: prevFav });
+      },
+      redo: async () => {
+        setAllTasks((cur) => cur.map((t) => (t.id === task.id ? { ...t, is_favorite: nextFav } : t)));
+        await api.updateTask(task.id, { is_favorite: nextFav });
+      },
+    });
   }
 
   async function handleExternalTaskDrop(taskId: number, startIso: string) {
@@ -671,6 +794,8 @@ export function App() {
   }
 
   function handleMoveOrResize(ev: CalendarEventItem, newStart: string, newEnd: string) {
+    const oldStart = ev.start;
+    const oldEnd = ev.end;
     const execute = async (scope: RecurrenceScope) => {
       const prevEvents = events;
       if (scope === "all") {
@@ -682,7 +807,6 @@ export function App() {
           return next;
         });
       }
-      notify("Event rescheduled");
       try {
         await api.updateEvent(ev.uid, {
           calendar_id: ev.calendar_id,
@@ -691,7 +815,41 @@ export function App() {
           start_datetime: newStart,
           end_datetime: newEnd,
         });
-        if (scope !== "all") await refreshEvents();
+        if (scope === "all") {
+          const undoId = undoHistory.push({
+            label: `Move "${ev.title}"`,
+            undo: async () => {
+              setEvents((cur) =>
+                cur.map((item) =>
+                  item.uid === ev.uid ? { ...item, start: oldStart, end: oldEnd } : item,
+                ),
+              );
+              await api.updateEvent(ev.uid, {
+                calendar_id: ev.calendar_id,
+                scope: "all",
+                start_datetime: oldStart,
+                end_datetime: oldEnd,
+              });
+            },
+            redo: async () => {
+              setEvents((cur) =>
+                cur.map((item) =>
+                  item.uid === ev.uid ? { ...item, start: newStart, end: newEnd } : item,
+                ),
+              );
+              await api.updateEvent(ev.uid, {
+                calendar_id: ev.calendar_id,
+                scope: "all",
+                start_datetime: newStart,
+                end_datetime: newEnd,
+              });
+            },
+          });
+          notify("Event rescheduled", undoId);
+        } else {
+          await refreshEvents();
+          notify("Event rescheduled");
+        }
       } catch (err) {
         setEvents(prevEvents);
         notify(err instanceof Error ? err.message : "Failed to move event");
@@ -704,35 +862,87 @@ export function App() {
     }
   }
 
+  function softDeleteEvent(ev: CalendarEventItem, scope: RecurrenceScope) {
+    const key = `ev:${ev.uid}:${scope}:${ev.start}`;
+    let committed = false;
+    let recreatedUid: string | null = null;
+    setDrawer(null);
+    setEvents((cur) => {
+      const next = cur.filter((item) =>
+        scope === "all"
+          ? item.uid !== ev.uid
+          : !(item.uid === ev.uid && item.start === ev.start),
+      );
+      saveSnapshot({ events: next });
+      return next;
+    });
+
+    const commit = () => {
+      if (committed) return;
+      committed = true;
+      pendingSoftDeletesRef.current.delete(key);
+      void api
+        .deleteEvent(ev.uid, {
+          calendar_id: ev.calendar_id,
+          scope,
+          occurrence_start: ev.occurrence_start || ev.start,
+        })
+        .then(() => {
+          if (scope !== "all") return refreshEvents();
+          return undefined;
+        })
+        .catch((err) => {
+          setEvents((cur) => [...cur, ev]);
+          notify(err instanceof Error ? err.message : "Failed to delete event");
+        });
+    };
+
+    const timer = window.setTimeout(commit, 6000);
+    pendingSoftDeletesRef.current.set(key, { timer, commit });
+
+    const undoId = undoHistory.push({
+      label: `Delete "${ev.title}"`,
+      undo: async () => {
+        if (!committed) {
+          window.clearTimeout(timer);
+          pendingSoftDeletesRef.current.delete(key);
+          setEvents((cur) => {
+            const next = [...cur, ev];
+            saveSnapshot({ events: next });
+            return next;
+          });
+          return;
+        }
+        const created = await api.createEvent({
+          title: ev.title,
+          start_datetime: ev.start,
+          end_datetime: ev.end,
+          calendar_id: ev.calendar_id,
+          all_day: ev.all_day,
+          rrule: ev.rrule,
+          color_hex: ev.color_hex,
+          description: ev.description,
+          location: ev.location,
+          timezone: ev.timezone || settings.timezone,
+        });
+        recreatedUid = created.uid;
+        await refreshEvents();
+      },
+      redo: async () => {
+        const targetUid = recreatedUid || ev.uid;
+        setEvents((cur) => cur.filter((item) => item.uid !== targetUid));
+        await api.deleteEvent(targetUid, { calendar_id: ev.calendar_id, scope: "all" });
+      },
+    });
+    notify(`Deleted "${ev.title}"`, undoId);
+  }
+
   function handleRequestDeleteEvent(ev: CalendarEventItem) {
     const proceedWithScope = (scope: RecurrenceScope) => {
       if (ev.linked_total_count > 0 && scope === "all") {
         setPendingDelete({ kind: "event", event: ev, scope });
       } else {
-        const prevEvents = events;
-        setDrawer(null);
-        setEvents((cur) =>
-          cur.filter((item) =>
-            scope === "all"
-              ? item.uid !== ev.uid
-              : !(item.uid === ev.uid && item.start === ev.start),
-          ),
-        );
-        notify("Event deleted");
-        void api
-          .deleteEvent(ev.uid, {
-            calendar_id: ev.calendar_id,
-            scope,
-            occurrence_start: ev.occurrence_start || ev.start,
-          })
-          .then(() => {
-            if (scope !== "all") return refreshEvents();
-            return undefined;
-          })
-          .catch((err) => {
-            setEvents(prevEvents);
-            notify(err instanceof Error ? err.message : "Failed to delete event");
-          });
+        softDeleteEvent(ev, scope);
       }
     };
     if (ev.is_recurring) {
@@ -742,22 +952,78 @@ export function App() {
     }
   }
 
+  function softDeleteTask(task: TaskItem) {
+    const key = `task:${task.id}`;
+    let committed = false;
+    let activeId = task.id;
+    setDrawer(null);
+    setAllTasks((cur) => {
+      const next = cur.filter((t) => t.id !== task.id);
+      saveSnapshot({ tasks: next });
+      return next;
+    });
+
+    const commit = () => {
+      if (committed) return;
+      committed = true;
+      pendingSoftDeletesRef.current.delete(key);
+      void api.deleteTask(task.id, false).catch((err) => {
+        setAllTasks((cur) => [task, ...cur]);
+        notify(err instanceof Error ? err.message : "Failed to delete task");
+      });
+    };
+
+    const timer = window.setTimeout(commit, 6000);
+    pendingSoftDeletesRef.current.set(key, { timer, commit });
+
+    const undoId = undoHistory.push({
+      label: `Delete "${task.title}"`,
+      undo: async () => {
+        if (!committed) {
+          window.clearTimeout(timer);
+          pendingSoftDeletesRef.current.delete(key);
+          setAllTasks((cur) => {
+            const next = [task, ...cur];
+            saveSnapshot({ tasks: next });
+            return next;
+          });
+          return;
+        }
+        const recreated = await api.createTask({
+          title: task.title,
+          project_id: task.project_id,
+          description: task.description,
+          due_date: task.due_date,
+          hex_color: task.hex_color,
+          priority: task.priority,
+          is_favorite: task.is_favorite,
+          estimate_minutes: task.estimate_minutes,
+          label_ids: task.label_items.map((l) => l.id),
+        });
+        activeId = recreated.id;
+        setAllTasks((cur) => {
+          const next = [recreated, ...cur];
+          saveSnapshot({ tasks: next });
+          return next;
+        });
+      },
+      redo: async () => {
+        setAllTasks((cur) => {
+          const next = cur.filter((t) => t.id !== activeId);
+          saveSnapshot({ tasks: next });
+          return next;
+        });
+        await api.deleteTask(activeId, false);
+      },
+    });
+    notify(`Deleted "${task.title}"`, undoId);
+  }
+
   function handleRequestDeleteTask(task: TaskItem) {
     if (task.linked_events.length > 0) {
       setPendingDelete({ kind: "task", task });
     } else {
-      const prevTasks = allTasks;
-      setDrawer(null);
-      setAllTasks((cur) => {
-        const next = cur.filter((t) => t.id !== task.id);
-        saveSnapshot({ tasks: next });
-        return next;
-      });
-      notify("Task deleted");
-      void api.deleteTask(task.id, false).catch((err) => {
-        setAllTasks(prevTasks);
-        notify(err instanceof Error ? err.message : "Failed to delete task");
-      });
+      softDeleteTask(task);
     }
   }
 
@@ -792,6 +1058,8 @@ export function App() {
         title={rangeTitle}
         view={view}
         theme={settings.theme}
+        events={visibleEvents}
+        onSelectEvent={(ev) => setDrawer({ kind: "event", event: ev })}
         syncStatus={isTauriRuntime() ? syncStatus : null}
         onOpenSyncSettings={() => {
           setSettingsInitialTab("desktop");
@@ -839,6 +1107,17 @@ export function App() {
         <AppRail
           mode={mode}
           openTaskCount={openTaskCount}
+          syncing={manualSyncing || Boolean(syncStatus?.syncing)}
+          syncOffline={Boolean(syncStatus && !syncStatus.online)}
+          syncPending={syncStatus?.pending ?? 0}
+          syncTitle={
+            syncStatus && !syncStatus.online
+              ? `Offline (${syncStatus.pending} queued) — click to retry`
+              : lastSyncedAt
+                ? `Synced ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} — click to sync`
+                : "Sync now"
+          }
+          onSyncNow={() => void handleManualSync()}
           onChangeMode={(next) => {
             setMode(next);
             setMobileTab(next);
@@ -885,6 +1164,26 @@ export function App() {
                 onScheduleTask={handleScheduleTaskQuick}
                 onRequestDeleteTask={handleRequestDeleteTask}
                 onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+                onProjectContextMenu={(project, x, y) =>
+                  setContextMenu({ kind: "project", project, x, y })
+                }
+                onLabelContextMenu={(label, x, y) =>
+                  setContextMenu({ kind: "label", label, x, y })
+                }
+                onTaskDragChange={setDraggingTask}
+                onMoveTaskBucket={(task, bucket, prevBucketId) => {
+                  undoHistory.push({
+                    label: `Move "${task.title}" to ${bucket.title}`,
+                    undo: async () => {
+                      await api.updateTask(task.id, { bucket_id: prevBucketId });
+                      await refreshTasks();
+                    },
+                    redo: async () => {
+                      await api.updateTask(task.id, { bucket_id: bucket.id });
+                      await refreshTasks();
+                    },
+                  });
+                }}
                 notify={notify}
               />
             </motion.div>
@@ -902,6 +1201,9 @@ export function App() {
                 calendars={calendars}
                 hiddenCalendars={settings.hidden_calendars}
                 onToggleCalendar={(id) => void handleToggleCalendar(id)}
+                onCalendarContextMenu={(calendar, x, y) =>
+                  setContextMenu({ kind: "calendar", calendar, x, y })
+                }
                 onCreateCalendar={handleCreateCalendar}
                 onUpdateCalendar={handleUpdateCalendar}
                 onDeleteCalendar={handleDeleteCalendar}
@@ -916,6 +1218,8 @@ export function App() {
                 onToggleTaskDone={handleToggleTaskDone}
                 onSelectTask={(task) => setDrawer({ kind: "task", task })}
                 onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+                onTaskDragChange={setDraggingTask}
+                onTaskDragDelete={handleRequestDeleteTask}
               />
 
               <CalendarView
@@ -931,10 +1235,20 @@ export function App() {
                   );
                 }}
                 onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
+                onSlotContextMenu={(x, y, startIso) =>
+                  setContextMenu({ kind: "slot", x, y, startIso })
+                }
                 onEventClick={(event) => setDrawer({ kind: "event", event })}
                 onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
                 onEventDrop={handleMoveOrResize}
                 onEventResize={handleMoveOrResize}
+                onEventDragStart={(ev) => setDraggingEvent(ev)}
+                onEventDragStop={(ev, clientX, clientY) => {
+                  setDraggingEvent(null);
+                  if (isPointInDeleteZone(clientX, clientY)) {
+                    handleRequestDeleteEvent(ev);
+                  }
+                }}
                 onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
                 onToggleEventComplete={(ev) => {
                   const nextDone = ev.completion_state !== "all_done";
@@ -1181,14 +1495,156 @@ export function App() {
               id: `proj-${p.id}`,
               label: p.title,
               onSelect: () => {
+                const t = contextMenu.task;
+                const oldProjId = t.project_id;
                 void optimisticPatchTask(
-                  contextMenu.task.id,
+                  t.id,
                   { project_id: p.id },
-                  () => api.updateTask(contextMenu.task.id, { project_id: p.id }),
-                  `Moved to ${p.title}`,
+                  () => api.updateTask(t.id, { project_id: p.id }),
                 );
+                const undoId = undoHistory.push({
+                  label: `Move "${t.title}" to ${p.title}`,
+                  undo: async () => {
+                    setAllTasks((cur) => cur.map((x) => (x.id === t.id ? { ...x, project_id: oldProjId } : x)));
+                    await api.updateTask(t.id, { project_id: oldProjId });
+                  },
+                  redo: async () => {
+                    setAllTasks((cur) => cur.map((x) => (x.id === t.id ? { ...x, project_id: p.id } : x)));
+                    await api.updateTask(t.id, { project_id: p.id });
+                  },
+                });
+                notify(`Moved to ${p.title}`, undoId);
               },
             }))}
+        />
+      )}
+
+      {contextMenu?.kind === "slot" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title="Calendar"
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "new-here",
+              label: "New event here",
+              onSelect: () => {
+                const start = contextMenu.startIso
+                  ? new Date(contextMenu.startIso)
+                  : new Date();
+                if (Number.isNaN(start.getTime())) start.setTime(Date.now());
+                const end = new Date(start.getTime() + (settings.default_event_duration || 60) * 60 * 1000);
+                setDrawer({ kind: "new-event", start: start.toISOString(), end: end.toISOString(), allDay: false });
+              },
+            },
+            {
+              id: "today",
+              label: "Jump to Today",
+              onSelect: () => calendarRef.current?.getApi().today(),
+            },
+            {
+              id: "sync",
+              label: "Sync now",
+              onSelect: () => void handleManualSync(),
+            },
+          ]}
+        />
+      )}
+
+      {contextMenu?.kind === "calendar" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.calendar.name}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "toggle-vis",
+              label: settings.hidden_calendars.includes(contextMenu.calendar.id)
+                ? "Show calendar"
+                : "Hide calendar",
+              onSelect: () => void handleToggleCalendar(contextMenu.calendar.id),
+            },
+            {
+              id: "del-cal",
+              label: "Delete calendar",
+              danger: true,
+              onSelect: () => void handleDeleteCalendar(contextMenu.calendar.id),
+            },
+          ]}
+          colorRow={{
+            selectedHex: contextMenu.calendar.color_hex,
+            onSelect: (hex) => {
+              void handleUpdateCalendar(contextMenu.calendar.id, contextMenu.calendar.name, hex);
+            },
+          }}
+        />
+      )}
+
+      {contextMenu?.kind === "project" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.project.title}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "open-proj",
+              label: "Open project",
+              onSelect: () => setTasksNav({ kind: "project", projectId: contextMenu.project.id }),
+            },
+            ...(contextMenu.project.title.toLowerCase() !== "inbox"
+              ? [
+                  {
+                    id: "del-proj",
+                    label: "Delete project",
+                    danger: true,
+                    onSelect: () => {
+                      void api.deleteProject(contextMenu.project.id).then(async () => {
+                        await refreshTasks();
+                        notify(`Deleted project "${contextMenu.project.title}"`);
+                      });
+                    },
+                  },
+                ]
+              : []),
+          ]}
+          colorRow={{
+            selectedHex: contextMenu.project.hex_color,
+            onSelect: (hex) => {
+              void api
+                .updateProject(contextMenu.project.id, { hex_color: hex })
+                .then(() => refreshTasks());
+            },
+          }}
+        />
+      )}
+
+      {contextMenu?.kind === "label" && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.label.title}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: "filter-lbl",
+              label: "Filter by label",
+              onSelect: () => setTasksNav({ kind: "label", labelId: contextMenu.label.id }),
+            },
+            {
+              id: "del-lbl",
+              label: "Delete label",
+              danger: true,
+              onSelect: () => {
+                void api.deleteLabel(contextMenu.label.id).then(async () => {
+                  await refreshTasks();
+                  notify(`Deleted label "${contextMenu.label.title}"`);
+                });
+              },
+            },
+          ]}
         />
       )}
       </AnimatePresence>
@@ -1231,17 +1687,7 @@ export function App() {
               void refreshEvents();
             }}
             onUpdate={(u) => void updateSettings(u)}
-            onSyncNow={async () => {
-              if (isTauriRuntime()) desktop.triggerSync();
-              const stats = await api.forceSync();
-              await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
-              const pruned = stats.links_pruned + stats.task_links_pruned;
-              notify(
-                pruned > 0
-                  ? `Synced in ${stats.duration_ms}ms (${pruned} stale links pruned)`
-                  : `Synced in ${stats.duration_ms}ms`,
-              );
-            }}
+            onSyncNow={handleManualSync}
             onClearCache={() => {
               clearSnapshot();
               if (isTauriRuntime()) void desktop.cacheClear();
@@ -1325,6 +1771,22 @@ export function App() {
         />
       )}
 
+      <DragDeleteZone
+        active={Boolean(draggingTask || draggingEvent)}
+        label={draggingEvent ? "Delete event" : "Delete task"}
+        onDropDelete={() => {
+          if (draggingTask) {
+            const target = draggingTask;
+            setDraggingTask(null);
+            handleRequestDeleteTask(target);
+          } else if (draggingEvent) {
+            const target = draggingEvent;
+            setDraggingEvent(null);
+            handleRequestDeleteEvent(target);
+          }
+        }}
+      />
+
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -1337,7 +1799,20 @@ export function App() {
             exit={{ opacity: 0, y: 8, x: "-50%" }}
             transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
           >
-            {toast}
+            <span>{toast.msg}</span>
+            {toast.undoId && (
+              <button
+                type="button"
+                className="toast-undo-btn"
+                onClick={() => {
+                  const id = toast.undoId!;
+                  setToast(null);
+                  void undoHistory.undoById(id);
+                }}
+              >
+                Undo
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

@@ -139,6 +139,7 @@ export interface UISettings {
   default_project_id: number | null;
   task_view_mode: "tree" | "flat";
   hidden_calendars: string[];
+  sync_interval_seconds: number;
 }
 
 export const THEME_PRESETS: {

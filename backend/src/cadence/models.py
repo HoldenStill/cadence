@@ -267,6 +267,7 @@ class SettingsPayload(BaseModel):
     default_project_id: int | None = None
     task_view_mode: Literal["tree", "flat"] | None = None
     hidden_calendars: list[str] | None = None
+    sync_interval_seconds: Literal[0, 15, 30, 45, 60, 300, 900] | None = None
 
 
 SharePrivacy = Literal["full", "busy"]

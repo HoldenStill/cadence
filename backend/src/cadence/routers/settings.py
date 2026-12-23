@@ -46,6 +46,7 @@ def _merge_defaults(stored: dict, settings: Settings) -> dict:
         "default_project_id": stored.get("default_project_id"),
         "task_view_mode": stored.get("task_view_mode", "tree"),
         "hidden_calendars": stored.get("hidden_calendars", []),
+        "sync_interval_seconds": int(stored.get("sync_interval_seconds", 45)),
     }
 
 

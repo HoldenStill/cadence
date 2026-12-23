@@ -278,7 +278,7 @@ export function SettingsModal({
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 500 }}>Force Cadence timezone</div>
                   <div className="settings-hint">
-                    Fixes browsers that spoof UTC so calendar times match {settings.timezone}.
+                    Always display times in {settings.timezone}
                   </div>
                 </div>
                 <input
@@ -380,8 +380,8 @@ export function SettingsModal({
                   value={settings.task_view_mode}
                   onChange={(e) => onUpdate({ task_view_mode: e.target.value as "tree" | "flat" })}
                 >
-                  <option value="tree">Tree view (nested subtasks)</option>
-                  <option value="flat">Flat list</option>
+                  <option value="tree">Tree</option>
+                  <option value="flat">Flat</option>
                 </select>
               </label>
 
@@ -409,34 +409,47 @@ export function SettingsModal({
 
           {tab === "data" && (
             <>
+              <label className="field">
+                <span className="field-label">Sync interval</span>
+                <select
+                  className="select-compact"
+                  value={String(settings.sync_interval_seconds ?? 45)}
+                  onChange={(e) =>
+                    onUpdate({ sync_interval_seconds: Number(e.target.value) })
+                  }
+                >
+                  <option value="15">Every 15 seconds</option>
+                  <option value="30">Every 30 seconds</option>
+                  <option value="45">Every 45 seconds</option>
+                  <option value="60">Every minute</option>
+                  <option value="300">Every 5 minutes</option>
+                  <option value="900">Every 15 minutes</option>
+                  <option value="0">Manual only</option>
+                </select>
+              </label>
+
               <div className="field">
                 <span className="field-label">Synchronization</span>
                 <button type="button" className="btn" onClick={() => void handleSync()} disabled={syncing}>
                   <RefreshCw size={14} className={syncing ? "spin-icon" : ""} />
-                  {syncing ? "Syncing..." : "Sync now & prune orphaned links"}
+                  {syncing ? "Syncing..." : "Sync now"}
                 </button>
-                <span className="settings-hint">
-                  Refreshes Radicale CTags immediately and removes stale SQLite links.
-                </span>
               </div>
 
               <div className="field">
                 <span className="field-label">Calendar sharing</span>
                 <button type="button" className="btn" onClick={onOpenShares}>
                   <Share2 size={14} />
-                  Manage shared read-only feeds
+                  Shared feeds
                 </button>
               </div>
 
               <div className="field">
-                <span className="field-label">Local snapshot cache</span>
+                <span className="field-label">Local cache</span>
                 <button type="button" className="btn" onClick={onClearCache}>
                   <Trash2 size={14} />
-                  Clear local browser cache
+                  Clear local cache
                 </button>
-                <span className="settings-hint">
-                  Removes cached events and tasks stored locally for instant startup.
-                </span>
               </div>
             </>
           )}
