@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { api } from "../api/client";
+import { DesktopTitlebarOverlay } from "./WindowControls";
 
 interface LoginScreenProps {
   onSuccess: () => void;
@@ -26,6 +27,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   return (
     <div className="login-shell">
+      <DesktopTitlebarOverlay />
       <form className="login-card" onSubmit={handleSubmit}>
         <div className="brand-mark">
           <span className="brand-dot" />

@@ -9,8 +9,9 @@ import {
   Sun,
 } from "lucide-react";
 import { motion } from "motion/react";
-import type { SyncStatusSnapshot } from "../desktop/bridge";
+import { desktop, isTauriRuntime, type SyncStatusSnapshot } from "../desktop/bridge";
 import { SyncStatusPill } from "./SyncStatusPill";
+import { WindowControls } from "./WindowControls";
 import type { AppMode, CalendarViewMode } from "../types";
 
 interface TopBarProps {
@@ -48,9 +49,20 @@ export function TopBar({
   onToggleTheme,
   onOpenSettings,
 }: TopBarProps) {
+  const inDesktop = isTauriRuntime();
+
   return (
-    <header className="topbar">
-      <div className="topbar-left">
+    <header
+      className={`topbar ${inDesktop ? "topbar-desktop" : ""}`}
+      data-tauri-drag-region={inDesktop ? "" : undefined}
+      onDoubleClick={(e) => {
+        if (!inDesktop) return;
+        const target = e.target as HTMLElement;
+        if (target.closest("button, input, select, a, .segmented")) return;
+        void desktop.toggleMaximizeWindow();
+      }}
+    >
+      <div className="topbar-left" data-tauri-drag-region={inDesktop ? "" : undefined}>
         {mode === "calendar" && (
           <button
             type="button"
@@ -97,6 +109,10 @@ export function TopBar({
           </h1>
         )}
       </div>
+
+      {inDesktop && (
+        <div className="topbar-drag-spacer" data-tauri-drag-region />
+      )}
 
       <div className="topbar-right">
         {syncStatus && onOpenSyncSettings && (
@@ -171,6 +187,8 @@ export function TopBar({
         >
           <Settings size={16} />
         </button>
+
+        {inDesktop && <WindowControls />}
       </div>
     </header>
   );

@@ -1,5 +1,16 @@
-import { useState } from "react";
-import { RefreshCw, Share2, Trash2, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import {
+  Calendar,
+  CheckSquare,
+  Database,
+  Keyboard,
+  Monitor,
+  Palette,
+  RefreshCw,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { isTauriRuntime } from "../desktop/bridge";
 import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
@@ -50,12 +61,12 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "Close inspector, menu, or modal"],
 ];
 
-const BASE_TABS: { id: SettingsTab; label: string }[] = [
-  { id: "appearance", label: "Appearance" },
-  { id: "calendar", label: "Calendar" },
-  { id: "tasks", label: "Tasks" },
-  { id: "data", label: "Data & Sync" },
-  { id: "shortcuts", label: "Shortcuts" },
+const BASE_TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
+  { id: "appearance", label: "Appearance", icon: <Palette size={15} /> },
+  { id: "calendar", label: "Calendar", icon: <Calendar size={15} /> },
+  { id: "tasks", label: "Tasks", icon: <CheckSquare size={15} /> },
+  { id: "data", label: "Data & Sync", icon: <Database size={15} /> },
+  { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={15} /> },
 ];
 
 export function SettingsModal({
@@ -77,7 +88,7 @@ export function SettingsModal({
   const TABS = isTauriRuntime()
     ? [
         ...BASE_TABS.slice(0, 4),
-        { id: "desktop" as SettingsTab, label: "Desktop & Server" },
+        { id: "desktop" as SettingsTab, label: "Desktop & Server", icon: <Monitor size={15} /> },
         BASE_TABS[4],
       ]
     : BASE_TABS;
@@ -117,29 +128,33 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="settings-tabs" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              className={`settings-tab ${tab === t.id ? "active" : ""}`}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-              {tab === t.id && (
-                <motion.span
-                  layoutId="settings-tab-line"
-                  className="settings-tab-indicator"
-                  transition={{ type: "spring", stiffness: 500, damping: 38 }}
-                />
-              )}
-            </button>
-          ))}
-        </div>
+        <div className="settings-layout">
+          <nav className="settings-sidebar" role="tablist" aria-label="Settings sections">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`settings-nav-item ${tab === t.id ? "active" : ""}`}
+                onClick={() => setTab(t.id)}
+              >
+                {tab === t.id && (
+                  <motion.span
+                    layoutId="settings-nav-pill"
+                    className="settings-nav-pill"
+                    transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                  />
+                )}
+                <span className="settings-nav-content">
+                  {t.icon}
+                  <span>{t.label}</span>
+                </span>
+              </button>
+            ))}
+          </nav>
 
-        <div className="modal-body" style={{ maxHeight: "62vh", overflowY: "auto" }}>
+          <div className="modal-body settings-content">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={tab}
@@ -442,6 +457,7 @@ export function SettingsModal({
           )}
             </motion.div>
           </AnimatePresence>
+          </div>
         </div>
 
         <div className="modal-footer" style={{ justifyContent: "space-between" }}>

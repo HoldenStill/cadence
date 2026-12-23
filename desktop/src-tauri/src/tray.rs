@@ -13,6 +13,7 @@ pub fn show_or_create_main_window(app: &AppHandle) {
         .title("Cadence")
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 520.0)
+        .decorations(false)
         .center()
         .focused(true)
         .build();

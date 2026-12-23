@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, HardDrive, Server } from "lucide-react";
 import { desktop, type ConnectionTestResult } from "../desktop/bridge";
+import { DesktopTitlebarOverlay } from "./WindowControls";
 
 interface ServerOnboardingProps {
   onConnected: () => void;
@@ -61,6 +62,7 @@ export function ServerOnboarding({ onConnected, onOpenLocalSetup }: ServerOnboar
 
   return (
     <div className="login-shell">
+      <DesktopTitlebarOverlay />
       <form className="login-card" style={{ maxWidth: 420 }} onSubmit={(e) => void handleSave(e)}>
         <div className="brand-mark">
           <span className="brand-dot" />

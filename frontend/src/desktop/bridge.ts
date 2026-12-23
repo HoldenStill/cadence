@@ -116,6 +116,14 @@ export interface LocalBackendStatus {
   pids: number[];
 }
 
+interface TauriWindowHandle {
+  minimize: () => Promise<void>;
+  toggleMaximize: () => Promise<void>;
+  isMaximized: () => Promise<boolean>;
+  close: () => Promise<void>;
+  startDragging: () => Promise<void>;
+}
+
 interface TauriGlobal {
   core: {
     invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -125,6 +133,9 @@ interface TauriGlobal {
       event: string,
       handler: (ev: { payload: T }) => void,
     ) => Promise<() => void>;
+  };
+  window?: {
+    getCurrentWindow: () => TauriWindowHandle;
   };
   dialog?: {
     open: (opts?: Record<string, unknown>) => Promise<string | string[] | null>;
@@ -292,6 +303,27 @@ export const desktop = {
 
   closeQuickAdd: () => invoke<void>("close_quick_add"),
   openMainWindow: () => invoke<void>("open_main_window"),
+
+  minimizeWindow: async () => {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    if (win) await win.minimize();
+  },
+  toggleMaximizeWindow: async () => {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    if (win) await win.toggleMaximize();
+  },
+  isWindowMaximized: async () => {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    return win ? win.isMaximized() : false;
+  },
+  closeWindow: async () => {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    if (win) await win.close();
+  },
+  startDraggingWindow: async () => {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    if (win) await win.startDragging();
+  },
 
   checkForUpdates: async () => {
     const t = getTauri();
