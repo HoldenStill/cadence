@@ -902,19 +902,31 @@
   }
 
   .task-row.is-subtask::before {
-    left: calc(var(--tree-depth, 1) * 18px + 4px);
+    left: calc(var(--tree-depth, 1) * 18px + 5px);
     top: 0;
     bottom: 0;
     width: 1.5px;
     background: color-mix(in srgb, var(--border-strong) 75%, transparent);
   }
 
+  /* Move subtask expand/collapse chevron to the trailing right edge so every
+     row's checkbox, star, and title stay perfectly vertically aligned */
   .task-row .tree-toggle {
-    width: 18px;
-    height: 20px;
-    min-width: 18px;
+    order: 99;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
     flex-shrink: 0;
-    margin-left: -4px;
+    margin-left: 2px;
+    margin-right: -6px;
+    align-self: center;
+    position: relative;
+  }
+
+  .task-row .tree-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
 
   .task-row .task-check {
