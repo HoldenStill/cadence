@@ -19,6 +19,7 @@ import platform
 import shutil
 import subprocess
 import tarfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -85,7 +86,20 @@ def main() -> int:
     vik_dest = stage / vik_name
     vik_zip = out_dir / f"vikunja-{args.target}.zip"
     print(f"Downloading Vikunja v{VIKUNJA_VERSION} for {args.target}...")
-    urllib.request.urlretrieve(TARGET_TO_VIKUNJA[args.target], vik_zip)
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            urllib.request.urlretrieve(TARGET_TO_VIKUNJA[args.target], vik_zip)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+            if attempt < 3:
+                wait_s = attempt * 4
+                print(f"  Download attempt {attempt} failed ({exc}); retrying in {wait_s}s...")
+                time.sleep(wait_s)
+    if last_err is not None:
+        raise last_err
     with zipfile.ZipFile(vik_zip, "r") as zf:
         candidates = [
             n for n in zf.namelist()
