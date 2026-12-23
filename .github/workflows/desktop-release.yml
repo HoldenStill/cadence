@@ -2,7 +2,9 @@ name: Release Cadence Desktop
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+      - "desktop-v*"
   workflow_dispatch:
     inputs:
       version:
@@ -45,7 +47,8 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            RAW="${GITHUB_REF_NAME#desktop-v}"
+            echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
           else
             echo "version=${{ github.event.inputs.version || '0.1.0' }}" >> "$GITHUB_OUTPUT"
           fi
@@ -83,7 +86,7 @@ jobs:
           for p in sorted(glob.glob("artifacts/**/*.json", recursive=True)):
               with open(p, encoding="utf-8") as f:
                   targets.append(json.load(f))
-          ver = "${{ github.ref_name }}".lstrip("v") or "0.1.0"
+          ver = "${{ github.ref_name }}".removeprefix("desktop-v").lstrip("v") or "0.1.0"
           os.makedirs("release-assets", exist_ok=True)
           with open("release-assets/backend-pack-manifest.json", "w", encoding="utf-8") as f:
               json.dump({"version": ver, "targets": targets}, f, indent=2)
@@ -100,7 +103,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.event.inputs.version || '0.1.0') }}"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#desktop-v}"
+            TAG="v${RAW#v}"
+          else
+            TAG="v${{ github.event.inputs.version || '0.1.0' }}"
+          fi
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --repo "${{ github.repository }}" \
@@ -182,7 +190,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.event.inputs.version || '0.1.0') }}"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#desktop-v}"
+            TAG="v${RAW#v}"
+          else
+            TAG="v${{ github.event.inputs.version || '0.1.0' }}"
+          fi
           FILES=$(find all-packs -type f \( -name "cadence-backend-pack-*.zip" -o -name "cadence-backend-pack-*.tar.gz" -o -name "backend-pack-manifest.json" \) 2>/dev/null || true)
           if [[ -n "$FILES" ]]; then
             gh release upload "$TAG" $FILES --clobber --repo "${{ github.repository }}"

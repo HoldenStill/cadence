@@ -1,8 +1,10 @@
 """Bump Cadence versions across all manifests, commit, tag, and push a release.
 
 Usage:
-    python scripts/release.py 0.1.1          # bump, commit, tag v0.1.1, and push
-    python scripts/release.py 0.1.1 --dry-run
+    python scripts/release.py 0.1.4                  # bump, commit, tag v0.1.4 (Docker + Desktop), and push
+    python scripts/release.py 0.1.4 --only docker    # tag docker-v0.1.4 (Docker image only)
+    python scripts/release.py 0.1.4 --only desktop   # tag desktop-v0.1.4 (Desktop release only)
+    python scripts/release.py 0.1.4 --dry-run
 """
 
 from __future__ import annotations
@@ -55,18 +57,25 @@ def run(cmd: list[str], dry_run: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Cut a new Cadence release (Docker + Desktop)")
-    parser.add_argument("version", help="New semver version without leading 'v' (e.g. 0.1.1)")
+    parser.add_argument("version", help="New semver version without leading 'v' (e.g. 0.1.4)")
+    parser.add_argument(
+        "--only",
+        choices=["all", "docker", "desktop"],
+        default="all",
+        help="Which CI target(s) to trigger: all (default), docker, or desktop",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Print actions without modifying files or git")
     parser.add_argument("--no-push", action="store_true", help="Commit and tag locally without pushing")
     args = parser.parse_args(argv)
 
-    version = args.version.lstrip("v")
+    version = args.version.removeprefix("docker-v").removeprefix("desktop-v").lstrip("v")
     if not SEMVER_RE.match(version):
-        print(f"Invalid version '{args.version}'. Expected semver like 0.1.1.", file=sys.stderr)
+        print(f"Invalid version '{args.version}'. Expected semver like 0.1.4.", file=sys.stderr)
         return 1
 
-    tag = f"v{version}"
-    print(f"Preparing release {tag}{' (dry-run)' if args.dry_run else ''}:")
+    tag_prefix = "" if args.only == "all" else f"{args.only}-"
+    tag = f"{tag_prefix}v{version}"
+    print(f"Preparing {args.only} release {tag}{' (dry-run)' if args.dry_run else ''}:")
 
     for manifest in JSON_MANIFESTS:
         old = bump_json(manifest, version, args.dry_run)
@@ -81,7 +90,14 @@ def main(argv: list[str] | None = None) -> int:
     run(["git", "tag", "-a", tag, "-m", f"Cadence {tag}"], args.dry_run)
     if not args.no_push:
         run(["git", "push", "origin", "main", tag], args.dry_run)
-        print(f"\nDone! GitHub Actions will now build Docker (:latest + :{version}) and publish Desktop {tag}.")
+        target_label = (
+            f"Docker (:latest + :{version}) and Desktop v{version}"
+            if args.only == "all"
+            else f"Docker (:latest + :{version})"
+            if args.only == "docker"
+            else f"Desktop v{version}"
+        )
+        print(f"\nDone! GitHub Actions will now build {target_label}.")
     else:
         print(f"\nDone locally. Push with: git push origin main {tag}")
     return 0
