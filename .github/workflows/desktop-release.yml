@@ -1,0 +1,180 @@
+name: Release Cadence Desktop
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string (e.g. 0.1.0)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-backend-packs:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-amd64
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: macos-latest
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ github.event.inputs.version || '0.1.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build optional local backend pack
+        shell: bash
+        run: |
+          uv run --no-project --python 3.13 \
+            --with pyinstaller \
+            --with radicale==3.9.3 \
+            --with ./backend \
+            python scripts/build_backend_pack.py \
+            --version "${{ steps.ver.outputs.version }}" \
+            --target "${{ matrix.target }}" \
+            --repo "${{ github.repository }}"
+      - name: Upload pack artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-pack-${{ matrix.target }}
+          path: |
+            dist-packs/cadence-backend-pack-*
+
+  merge-pack-manifest:
+    needs: build-backend-packs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Merge backend-pack-manifest.json
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          targets = []
+          for p in sorted(glob.glob("artifacts/**/*.json", recursive=True)):
+              with open(p, encoding="utf-8") as f:
+                  targets.append(json.load(f))
+          ver = "${{ github.ref_name }}".lstrip("v") or "0.1.0"
+          os.makedirs("release-assets", exist_ok=True)
+          with open("release-assets/backend-pack-manifest.json", "w", encoding="utf-8") as f:
+              json.dump({"version": ver, "targets": targets}, f, indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-pack-manifest
+          path: release-assets/backend-pack-manifest.json
+
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create single draft release (avoids matrix race)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.event.inputs.version || '0.1.0') }}"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "Cadence $TAG" \
+              --draft \
+              --notes "Single lightweight desktop client (~50-120 MB active RAM, ~5-10 MB closed to tray) with offline SQLite cache & write queue. Optional Local Backend packs are listed in \`backend-pack-manifest.json\` and can be enabled under **Settings → Desktop & Server → Standalone Local Backend**."
+          fi
+
+  build-desktop:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ""
+          - os: ubuntu-latest
+            args: ""
+          - os: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - os: macos-latest
+            args: "--target x86_64-apple-darwin"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev
+      - name: Install frontend & desktop dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix desktop ci
+      - name: Check signing configuration
+        id: sig
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [[ "$HAS_KEY" == "true" ]]; then
+            echo "extra=--config desktop/src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "extra=" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          args: ${{ matrix.args }} ${{ steps.sig.outputs.extra }}
+          tagName: v__VERSION__
+          releaseName: "Cadence v__VERSION__"
+          releaseBody: |
+            Single lightweight desktop client (~50-120 MB active RAM, ~5-10 MB closed to tray).
+            Optional Local Backend packs are listed in `backend-pack-manifest.json` and can be enabled under **Settings → Desktop & Server → Standalone Local Backend**.
+          releaseDraft: true
+          prerelease: false
+
+  attach-backend-packs:
+    needs: [merge-pack-manifest, build-desktop]
+    if: ${{ !cancelled() && needs.build-desktop.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: all-packs
+      - name: Upload packs and publish latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.event.inputs.version || '0.1.0') }}"
+          FILES=$(find all-packs -type f \( -name "cadence-backend-pack-*.zip" -o -name "cadence-backend-pack-*.tar.gz" -o -name "backend-pack-manifest.json" \) 2>/dev/null || true)
+          if [[ -n "$FILES" ]]; then
+            gh release upload "$TAG" $FILES --clobber --repo "${{ github.repository }}"
+          fi
+          # Publish the draft release and mark it Latest so it shows up clearly in GitHub Releases
+          gh release edit "$TAG" --draft=false --latest --repo "${{ github.repository }}"

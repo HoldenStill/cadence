@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type FullCalendar from "@fullcalendar/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { api } from "./api/client";
+import { api, ApiError } from "./api/client";
+import { desktop, isTauriRuntime, listenDesktop, type SyncStatusSnapshot } from "./desktop/bridge";
 import { AppRail } from "./components/AppRail";
 import { CalendarView } from "./components/CalendarView";
 import { CommandPalette } from "./components/CommandPalette";
 import { ContextMenu } from "./components/ContextMenu";
 import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
+import { LocalBackendConfirmModal } from "./components/LocalBackendConfirmModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { ScopeDialog } from "./components/ScopeDialog";
-import { SettingsModal } from "./components/SettingsModal";
+import { ServerOnboarding } from "./components/ServerOnboarding";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView, type TasksNavState } from "./components/TasksView";
@@ -103,6 +106,10 @@ export function App() {
   const calendarRef = useRef<FullCalendar>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [needsServerSetup, setNeedsServerSetup] = useState(false);
+  const [showOnboardingLocalConfirm, setShowOnboardingLocalConfirm] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
 
   const [mode, setMode] = useState<AppMode>(initialUI.mode);
   const [view, setView] = useState<CalendarViewMode>(initialUI.view);
@@ -188,11 +195,40 @@ export function App() {
   }, [settings]);
 
   useEffect(() => {
-    api
-      .session()
-      .then((res) => setAuthenticated(res.authenticated))
-      .catch(() => setAuthenticated(false))
-      .finally(() => setAuthChecked(true));
+    async function checkSession() {
+      if (isTauriRuntime()) {
+        try {
+          const store = await desktop.listProfiles();
+          if (!store.active_profile_id || store.profiles.length === 0) {
+            setNeedsServerSetup(true);
+            setAuthenticated(false);
+            return;
+          }
+          setNeedsServerSetup(false);
+          const st = await desktop.getSyncStatus();
+          setSyncStatus(st);
+          const res = await api.session();
+          setAuthenticated(res.authenticated);
+        } catch (err) {
+          // If server is unreachable offline, open workspace from cached SQLite immediately!
+          if (err instanceof ApiError && err.offline) {
+            setAuthenticated(true);
+          } else {
+            setAuthenticated(false);
+          }
+        } finally {
+          setAuthChecked(true);
+        }
+        return;
+      }
+
+      api
+        .session()
+        .then((res) => setAuthenticated(res.authenticated))
+        .catch(() => setAuthenticated(false))
+        .finally(() => setAuthChecked(true));
+    }
+    void checkSession();
   }, []);
 
   const refreshEvents = useCallback(
@@ -243,6 +279,46 @@ export function App() {
     void refreshBootstrap();
     void refreshTasks();
   }, [authenticated, refreshBootstrap, refreshTasks]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const unsubs: (() => void)[] = [];
+    void listenDesktop<SyncStatusSnapshot>("sync:status", (st) => setSyncStatus(st)).then((u) => unsubs.push(u));
+    void listenDesktop<number>("sync:replayed", (count) => {
+      if (count > 0) {
+        notify(`Synced ${count} offline change${count === 1 ? "" : "s"}`);
+        void refreshBootstrap();
+        void refreshTasks();
+        void refreshEvents();
+      }
+    }).then((u) => unsubs.push(u));
+    void listenDesktop("profile:changed", () => {
+      setNeedsServerSetup(false);
+      void api
+        .session()
+        .then((r) => setAuthenticated(r.authenticated))
+        .catch((err) => {
+          if (err instanceof ApiError && err.offline) setAuthenticated(true);
+          else setAuthenticated(false);
+        });
+      void refreshBootstrap();
+      void refreshTasks();
+      void refreshEvents();
+    }).then((u) => unsubs.push(u));
+    void listenDesktop("tray:sync-now", () => {
+      void desktop.triggerSync();
+      void refreshBootstrap();
+      void refreshTasks();
+      void refreshEvents();
+    }).then((u) => unsubs.push(u));
+    void listenDesktop("tray:open-settings", () => {
+      setSettingsInitialTab("desktop");
+      setShowSettings(true);
+    }).then((u) => unsubs.push(u));
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [notify, refreshBootstrap, refreshTasks, refreshEvents]);
 
   useEffect(() => {
     if (!authenticated || !range) return;
@@ -367,6 +443,38 @@ export function App() {
   );
 
   if (!authChecked) return null;
+  if (needsServerSetup && isTauriRuntime()) {
+    return (
+      <>
+        <ServerOnboarding
+          onConnected={() => {
+            setNeedsServerSetup(false);
+            void api
+              .session()
+              .then((r) => setAuthenticated(r.authenticated))
+              .catch(() => setAuthenticated(false));
+          }}
+          onOpenLocalSetup={() => setShowOnboardingLocalConfirm(true)}
+        />
+        {showOnboardingLocalConfirm && (
+          <LocalBackendConfirmModal
+            notify={notify}
+            onClose={() => setShowOnboardingLocalConfirm(false)}
+            onInstalled={() => {
+              setShowOnboardingLocalConfirm(false);
+              void desktop
+                .startLocalBackend()
+                .then(() => {
+                  setNeedsServerSetup(false);
+                  setAuthenticated(true);
+                })
+                .catch((err) => notify(err instanceof Error ? err.message : "Failed to start local backend"));
+            }}
+          />
+        )}
+      </>
+    );
+  }
   if (!authenticated) return <LoginScreen onSuccess={() => setAuthenticated(true)} />;
 
   async function handleToggleCalendar(calId: string) {
@@ -684,6 +792,11 @@ export function App() {
         title={rangeTitle}
         view={view}
         theme={settings.theme}
+        syncStatus={isTauriRuntime() ? syncStatus : null}
+        onOpenSyncSettings={() => {
+          setSettingsInitialTab("desktop");
+          setShowSettings(true);
+        }}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onPrev={() => calendarRef.current?.getApi().prev()}
         onNext={() => calendarRef.current?.getApi().next()}
@@ -1110,8 +1223,16 @@ export function App() {
             settings={settings}
             calendars={calendars}
             projects={projects}
+            initialTab={settingsInitialTab}
+            notify={notify}
+            onProfileSwitched={() => {
+              void refreshBootstrap();
+              void refreshTasks();
+              void refreshEvents();
+            }}
             onUpdate={(u) => void updateSettings(u)}
             onSyncNow={async () => {
+              if (isTauriRuntime()) desktop.triggerSync();
               const stats = await api.forceSync();
               await Promise.all([refreshBootstrap(), refreshTasks(), refreshEvents(undefined, undefined, false)]);
               const pruned = stats.links_pruned + stats.task_links_pruned;
@@ -1123,6 +1244,7 @@ export function App() {
             }}
             onClearCache={() => {
               clearSnapshot();
+              if (isTauriRuntime()) void desktop.cacheClear();
               notify("Local cache cleared");
             }}
             onOpenShares={() => {
@@ -1136,7 +1258,10 @@ export function App() {
                 setAuthenticated(false);
               });
             }}
-            onClose={() => setShowSettings(false)}
+            onClose={() => {
+              setShowSettings(false);
+              setSettingsInitialTab("appearance");
+            }}
           />
         )}
       </AnimatePresence>

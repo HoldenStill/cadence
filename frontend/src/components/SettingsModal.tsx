@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { RefreshCw, Share2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { isTauriRuntime } from "../desktop/bridge";
+import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import {
   THEME_PRESETS,
   type CalendarInfo,
@@ -9,10 +11,15 @@ import {
   type UISettings,
 } from "../types";
 
+export type SettingsTab = "appearance" | "calendar" | "tasks" | "data" | "desktop" | "shortcuts";
+
 interface SettingsModalProps {
   settings: UISettings;
   calendars: CalendarInfo[];
   projects: ProjectInfo[];
+  initialTab?: SettingsTab;
+  notify?: (msg: string) => void;
+  onProfileSwitched?: () => void;
   onUpdate: (updates: Partial<UISettings>) => void;
   onSyncNow: () => Promise<void>;
   onClearCache: () => void;
@@ -20,8 +27,6 @@ interface SettingsModalProps {
   onLogout: () => void;
   onClose: () => void;
 }
-
-type SettingsTab = "appearance" | "calendar" | "tasks" | "data" | "shortcuts";
 
 const COMMON_TIMEZONES = [
   "America/Chicago",
@@ -45,7 +50,7 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "Close inspector, menu, or modal"],
 ];
 
-const TABS: { id: SettingsTab; label: string }[] = [
+const BASE_TABS: { id: SettingsTab; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "calendar", label: "Calendar" },
   { id: "tasks", label: "Tasks" },
@@ -57,6 +62,9 @@ export function SettingsModal({
   settings,
   calendars,
   projects,
+  initialTab = "appearance",
+  notify = () => {},
+  onProfileSwitched = () => {},
   onUpdate,
   onSyncNow,
   onClearCache,
@@ -64,8 +72,15 @@ export function SettingsModal({
   onLogout,
   onClose,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTab>("appearance");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [syncing, setSyncing] = useState(false);
+  const TABS = isTauriRuntime()
+    ? [
+        ...BASE_TABS.slice(0, 4),
+        { id: "desktop" as SettingsTab, label: "Desktop & Server" },
+        BASE_TABS[4],
+      ]
+    : BASE_TABS;
 
   async function handleSync() {
     setSyncing(true);
@@ -409,6 +424,10 @@ export function SettingsModal({
                 </span>
               </div>
             </>
+          )}
+
+          {tab === "desktop" && isTauriRuntime() && (
+            <DesktopSettingsPanel notify={notify} onProfileSwitched={onProfileSwitched} />
           )}
 
           {tab === "shortcuts" && (

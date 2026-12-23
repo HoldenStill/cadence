@@ -9,6 +9,8 @@ import {
   Sun,
 } from "lucide-react";
 import { motion } from "motion/react";
+import type { SyncStatusSnapshot } from "../desktop/bridge";
+import { SyncStatusPill } from "./SyncStatusPill";
 import type { AppMode, CalendarViewMode } from "../types";
 
 interface TopBarProps {
@@ -16,6 +18,8 @@ interface TopBarProps {
   title: string;
   view: CalendarViewMode;
   theme: "dark" | "light";
+  syncStatus?: SyncStatusSnapshot | null;
+  onOpenSyncSettings?: () => void;
   onToggleSidebar: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -32,6 +36,8 @@ export function TopBar({
   title,
   view,
   theme,
+  syncStatus,
+  onOpenSyncSettings,
   onToggleSidebar,
   onPrev,
   onNext,
@@ -93,6 +99,9 @@ export function TopBar({
       </div>
 
       <div className="topbar-right">
+        {syncStatus && onOpenSyncSettings && (
+          <SyncStatusPill status={syncStatus} onClick={onOpenSyncSettings} />
+        )}
         {mode === "calendar" && (
           <div className="segmented" role="tablist" aria-label="Calendar view">
             {(

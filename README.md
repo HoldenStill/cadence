@@ -1,9 +1,14 @@
 # Cadence
 
+[![Latest Release](https://img.shields.io/github/v/release/holdenstill/cadence?label=Desktop%20Release)](https://github.com/holdenstill/cadence/releases/latest)
+[![Download Desktop](https://img.shields.io/badge/Downloads-Windows%20%7C%20macOS%20%7C%20Linux-5b8def)](https://github.com/holdenstill/cadence/releases/latest)
+
 > [!IMPORTANT]
 > **Disclaimer:** This project was built almost entirely with **Google Antigravity** (AI-assisted development, architecture, testing, and iteration). Review security, configuration, and generated code before exposing it to the public internet.
 
-**Cadence** is a lightweight, self-hosted unified **calendar, task manager, and MCP planner** wrapped in a single Backend-for-Frontend (BFF) web app. It pairs untouched upstream **Radicale** (CalDAV) and **Vikunja** (SQLite tasks) with a custom **FastAPI + React/Vite** workspace and a built-in **Streamable HTTP MCP server (`/mcp`)** for AI agents such as Hermes Agent.
+**Cadence** is a lightweight, self-hosted unified **calendar, task manager, and MCP planner** wrapped in a single Backend-for-Frontend (BFF) web app — plus an optional lightweight **cross-platform desktop client** (Windows, macOS, Linux). It pairs untouched upstream **Radicale** (CalDAV) and **Vikunja** (SQLite tasks) with a custom **FastAPI + React/Vite** workspace and a built-in **Streamable HTTP MCP server (`/mcp`)** for AI agents such as Hermes Agent.
+
+> **Desktop App Downloads:** Grab the latest Windows (`.exe` / `.msi`), macOS (`.dmg`), and Linux (`.AppImage` / `.deb`) installers from [**GitHub Releases**](https://github.com/holdenstill/cadence/releases/latest). The app ships client-only (~5 MB, ~50–120 MB RAM open / ~5–10 MB closed to tray) with offline SQLite cache + write queue and an **opt-in Local Backend** pack under **Settings → Desktop & Server**.
 
 ---
 

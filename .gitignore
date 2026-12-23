@@ -29,6 +29,13 @@ frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
 
+# Desktop (Tauri v2)
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/local-backend/
+dist-packs/
+build/
+
 # Test / browser artifacts
 playwright-report/
 test-results/
