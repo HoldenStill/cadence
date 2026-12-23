@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Menu,
   Moon,
   PanelLeft,
   Plus,
@@ -25,6 +26,7 @@ interface TopBarProps {
   syncStatus?: SyncStatusSnapshot | null;
   onOpenSyncSettings?: () => void;
   onToggleSidebar: () => void;
+  onToggleMobileNav: () => void;
   onPrev: () => void;
   onNext: () => void;
   onToday: () => void;
@@ -45,6 +47,7 @@ export function TopBar({
   syncStatus,
   onOpenSyncSettings,
   onToggleSidebar,
+  onToggleMobileNav,
   onPrev,
   onNext,
   onToday,
@@ -68,6 +71,14 @@ export function TopBar({
       }}
     >
       <div className="topbar-left" data-tauri-drag-region={inDesktop ? "" : undefined}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon mobile-only-btn"
+          onClick={onToggleMobileNav}
+          aria-label={mode === "calendar" ? "Open calendars" : "Open lists and projects"}
+        >
+          <Menu size={19} />
+        </button>
         {mode === "calendar" && (
           <button
             type="button"
@@ -87,18 +98,18 @@ export function TopBar({
           <>
             <button
               type="button"
-              className="btn btn-ghost btn-icon"
+              className="btn btn-ghost btn-icon hide-mobile"
               onClick={onPrev}
               aria-label="Previous period"
             >
               <ChevronLeft size={16} />
             </button>
-            <button type="button" className="btn" onClick={onToday}>
+            <button type="button" className="btn hide-mobile" onClick={onToday}>
               Today
             </button>
             <button
               type="button"
-              className="btn btn-ghost btn-icon"
+              className="btn btn-ghost btn-icon hide-mobile"
               onClick={onNext}
               aria-label="Next period"
             >
@@ -120,6 +131,15 @@ export function TopBar({
       )}
 
       <div className="topbar-right">
+        {mode === "calendar" && (
+          <button
+            type="button"
+            className="btn mobile-only-btn mobile-today-btn"
+            onClick={onToday}
+          >
+            Today
+          </button>
+        )}
         {onSelectEvent && events.length > 0 && (
           <UpNextChip events={events} onSelectEvent={onSelectEvent} />
         )}
@@ -188,7 +208,7 @@ export function TopBar({
 
         <button
           type="button"
-          className="btn btn-ghost btn-icon"
+          className="btn btn-ghost btn-icon hide-mobile"
           onClick={onOpenSettings}
           aria-label="Settings"
           title="Settings"

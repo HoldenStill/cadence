@@ -25,8 +25,10 @@ export function CommandPalette({ events, tasks, onClose, onAction }: CommandPale
       { id: "new-event", label: "Create new event", hint: "N", run: () => onAction({ type: "new-event" }) },
       { id: "today", label: "Jump to Today", hint: "T", run: () => onAction({ type: "today" }) },
       { id: "day", label: "Switch to Day view", hint: "D", run: () => onAction({ type: "view", view: "timeGridDay" }) },
+      { id: "3day", label: "Switch to 3-Day view", hint: "3", run: () => onAction({ type: "view", view: "timeGrid3Day" }) },
       { id: "week", label: "Switch to Week view", hint: "W", run: () => onAction({ type: "view", view: "timeGridWeek" }) },
       { id: "month", label: "Switch to Month view", hint: "M", run: () => onAction({ type: "view", view: "dayGridMonth" }) },
+      { id: "agenda", label: "Switch to Agenda view", hint: "A", run: () => onAction({ type: "view", view: "agenda" }) },
       { id: "theme", label: "Toggle dark / light theme", hint: "", run: () => onAction({ type: "theme" }) },
     ];
     const taskItems = tasks.slice(0, 12).map((t) => ({

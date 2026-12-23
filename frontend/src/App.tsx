@@ -13,6 +13,8 @@ import { isPointInDeleteZone } from "./utils/drag";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
 import { LocalBackendConfirmModal } from "./components/LocalBackendConfirmModal";
 import { LoginScreen } from "./components/LoginScreen";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { QuickAddSheet, type QuickAddKind } from "./components/QuickAddSheet";
 import { MobileBottomBar } from "./components/MobileBottomBar";
 import { ScopeDialog } from "./components/ScopeDialog";
 import { ServerOnboarding } from "./components/ServerOnboarding";
@@ -92,13 +94,25 @@ function loadInitialUIState(): PersistedUIState {
     }
     if (rawHash.startsWith("calendar/")) {
       const v = rawHash.split("/")[1];
-      if (v === "timeGridDay" || v === "timeGridWeek" || v === "dayGridMonth") {
-        return { ...fallback, mode: "calendar", view: v };
+      if (
+        v === "timeGridDay" ||
+        v === "timeGrid3Day" ||
+        v === "timeGridWeek" ||
+        v === "dayGridMonth" ||
+        v === "agenda"
+      ) {
+        const resolved = isMobileInit && v === "timeGridWeek" ? "timeGridDay" : v;
+        return { ...fallback, mode: "calendar", view: resolved };
       }
     }
     const stored = localStorage.getItem(NAV_STORAGE_KEY);
     if (stored) {
-      return { ...fallback, ...(JSON.parse(stored) as Partial<PersistedUIState>) };
+      const parsed = JSON.parse(stored) as Partial<PersistedUIState>;
+      const merged = { ...fallback, ...parsed };
+      if (isMobileInit && merged.view === "timeGridWeek") {
+        merged.view = "timeGridDay";
+      }
+      return merged;
     }
   } catch {
     // ignore invalid hash/storage
@@ -151,6 +165,8 @@ export function App() {
   const [showCommand, setShowCommand] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showShares, setShowShares] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddKind, setQuickAddKind] = useState<QuickAddKind>("task");
   const [toast, setToast] = useState<{ msg: string; undoId?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [manualSyncing, setManualSyncing] = useState(false);
@@ -434,8 +450,26 @@ export function App() {
   const changeView = useCallback((next: CalendarViewMode) => {
     setMode("calendar");
     setView(next);
-    calendarRef.current?.getApi().changeView(next);
+    const fcTarget = next === "agenda" ? "dayGridMonth" : next;
+    requestAnimationFrame(() => {
+      calendarRef.current?.getApi().changeView(fcTarget);
+      calendarRef.current?.getApi().updateSize();
+    });
   }, []);
+
+  // Ensure FullCalendar recalculates dimensions whenever returning to Calendar mode
+  useEffect(() => {
+    if (mode !== "calendar") return;
+    const id = requestAnimationFrame(() => {
+      const apiRef = calendarRef.current?.getApi();
+      if (apiRef && typeof window !== "undefined" && window.innerWidth <= 768 && view === "timeGridWeek") {
+        setView("timeGridDay");
+        apiRef.changeView("timeGridDay");
+      }
+      apiRef?.updateSize();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [mode, view]);
 
   const updateSettings = useCallback(
     async (updates: Partial<UISettings>) => {
@@ -1070,6 +1104,7 @@ export function App() {
           setShowSettings(true);
         }}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
         onPrev={() => calendarRef.current?.getApi().prev()}
         onNext={() => calendarRef.current?.getApi().next()}
         onToday={() => calendarRef.current?.getApi().today()}
@@ -1084,12 +1119,21 @@ export function App() {
 
       {mode === "calendar" && (
         <div className="mobile-view-row">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon mobile-period-btn"
+            onClick={() => calendarRef.current?.getApi().prev()}
+            aria-label="Previous period"
+          >
+            <ChevronLeft size={17} />
+          </button>
           <div className="segmented" role="tablist" aria-label="Calendar view">
             {(
               [
                 ["timeGridDay", "Day"],
-                ["timeGridWeek", "Week"],
+                ["timeGrid3Day", "3-Day"],
                 ["dayGridMonth", "Month"],
+                ["agenda", "Agenda"],
               ] as const
             ).map(([vKey, vLabel]) => (
               <button
@@ -1104,33 +1148,16 @@ export function App() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon mobile-period-btn"
+            onClick={() => calendarRef.current?.getApi().next()}
+            aria-label="Next period"
+          >
+            <ChevronRight size={17} />
+          </button>
         </div>
       )}
-
-      <div className="mobile-tabs">
-        <div className="segmented">
-          <button
-            type="button"
-            className={mobileTab === "calendar" && mode === "calendar" ? "active" : ""}
-            onClick={() => {
-              setMode("calendar");
-              setMobileTab("calendar");
-            }}
-          >
-            Calendar
-          </button>
-          <button
-            type="button"
-            className={mode === "tasks" || mobileTab === "tasks" ? "active" : ""}
-            onClick={() => {
-              setMode("tasks");
-              setMobileTab("tasks");
-            }}
-          >
-            Tasks ({openTaskCount})
-          </button>
-        </div>
-      </div>
 
       {mobileNavOpen && (
         <div
@@ -1161,145 +1188,140 @@ export function App() {
           }}
         />
 
-        <AnimatePresence mode="wait" initial={false}>
-          {mode === "tasks" ? (
-            <motion.div
-              key="mode-tasks"
-              className="workspace-stage"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-            >
-              <TasksView
-                tasks={allTasks}
-                projects={projects}
-                labels={labels}
-                navMode={tasksNav}
-                onChangeNavMode={setTasksNav}
-                mobileNavOpen={mobileNavOpen}
-                onCloseMobileNav={() => setMobileNavOpen(false)}
-                layout={tasksLayout}
-                onChangeLayout={setTasksLayout}
-                taskViewMode={settings.task_view_mode}
-                onChangeTaskViewMode={(m) => void updateSettings({ task_view_mode: m })}
-                onRefreshAll={async () => {
-                  await Promise.all([refreshTasks(), refreshEvents()]);
-                }}
-                onOptimisticTaskPatch={optimisticPatchTask}
-                onOptimisticTaskCreate={(temp) => setAllTasks((cur) => [temp, ...cur])}
-                onOptimisticTaskReplace={(tempId, real) =>
-                  setAllTasks((cur) => {
-                    const next = real
-                      ? cur.map((t) => (t.id === tempId ? real : t))
-                      : cur.filter((t) => t.id !== tempId);
-                    saveSnapshot({ tasks: next });
-                    return next;
-                  })
-                }
-                onSelectTask={(task) => setDrawer({ kind: "task", task })}
-                onToggleTaskDone={handleToggleTaskDone}
-                onToggleFavorite={handleToggleFavorite}
-                onScheduleTask={handleScheduleTaskQuick}
-                onRequestDeleteTask={handleRequestDeleteTask}
-                onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
-                onProjectContextMenu={(project, x, y) =>
-                  setContextMenu({ kind: "project", project, x, y })
-                }
-                onLabelContextMenu={(label, x, y) =>
-                  setContextMenu({ kind: "label", label, x, y })
-                }
-                onTaskDragChange={setDraggingTask}
-                onMoveTaskBucket={(task, bucket, prevBucketId) => {
-                  undoHistory.push({
-                    label: `Move "${task.title}" to ${bucket.title}`,
-                    undo: async () => {
-                      await api.updateTask(task.id, { bucket_id: prevBucketId });
-                      await refreshTasks();
-                    },
-                    redo: async () => {
-                      await api.updateTask(task.id, { bucket_id: bucket.id });
-                      await refreshTasks();
-                    },
-                  });
-                }}
-                notify={notify}
-              />
-            </motion.div>
-          ) : (
-            <motion.div
-              key="mode-calendar"
-              className="workspace-stage"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-            >
-              <TaskSidebar
-                className={`${!sidebarOpen ? "collapsed" : ""} ${mobileNavOpen ? "mobile-drawer-open" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
-                onCloseMobileNav={() => setMobileNavOpen(false)}
-                calendars={calendars}
-                hiddenCalendars={settings.hidden_calendars}
-                onToggleCalendar={(id) => void handleToggleCalendar(id)}
-                onCalendarContextMenu={(calendar, x, y) =>
-                  setContextMenu({ kind: "calendar", calendar, x, y })
-                }
-                onCreateCalendar={handleCreateCalendar}
-                onUpdateCalendar={handleUpdateCalendar}
-                onDeleteCalendar={handleDeleteCalendar}
-                projects={projects}
-                selectedProjectId={selectedProjectId}
-                onSelectProject={setSelectedProjectId}
-                showDone={showDone}
-                onToggleShowDone={() => setShowDone((v) => !v)}
-                taskViewMode={settings.task_view_mode}
-                tasks={sidebarTasks}
-                onQuickAddTask={handleQuickAddTask}
-                onToggleTaskDone={handleToggleTaskDone}
-                onSelectTask={(task) => setDrawer({ kind: "task", task })}
-                onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
-                onTaskDragChange={setDraggingTask}
-                onTaskDragDelete={handleRequestDeleteTask}
-              />
+        <div
+          className={`workspace-stage workspace-stage-tasks ${mode === "tasks" ? "is-active" : "is-inactive"}`}
+          aria-hidden={mode !== "tasks"}
+        >
+          <TasksView
+            tasks={allTasks}
+            projects={projects}
+            labels={labels}
+            navMode={tasksNav}
+            onChangeNavMode={setTasksNav}
+            mobileNavOpen={mode === "tasks" && mobileNavOpen}
+            onCloseMobileNav={() => setMobileNavOpen(false)}
+            layout={tasksLayout}
+            onChangeLayout={setTasksLayout}
+            taskViewMode={settings.task_view_mode}
+            onChangeTaskViewMode={(m) => void updateSettings({ task_view_mode: m })}
+            onRefreshAll={async () => {
+              await Promise.all([refreshTasks(), refreshEvents()]);
+            }}
+            onOptimisticTaskPatch={optimisticPatchTask}
+            onOptimisticTaskCreate={(temp) => setAllTasks((cur) => [temp, ...cur])}
+            onOptimisticTaskReplace={(tempId, real) =>
+              setAllTasks((cur) => {
+                const next = real
+                  ? cur.map((t) => (t.id === tempId ? real : t))
+                  : cur.filter((t) => t.id !== tempId);
+                saveSnapshot({ tasks: next });
+                return next;
+              })
+            }
+            onSelectTask={(task) => setDrawer({ kind: "task", task })}
+            onToggleTaskDone={handleToggleTaskDone}
+            onToggleFavorite={handleToggleFavorite}
+            onScheduleTask={handleScheduleTaskQuick}
+            onRequestDeleteTask={handleRequestDeleteTask}
+            onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+            onProjectContextMenu={(project, x, y) =>
+              setContextMenu({ kind: "project", project, x, y })
+            }
+            onLabelContextMenu={(label, x, y) =>
+              setContextMenu({ kind: "label", label, x, y })
+            }
+            onTaskDragChange={setDraggingTask}
+            onMoveTaskBucket={(task, bucket, prevBucketId) => {
+              undoHistory.push({
+                label: `Move "${task.title}" to ${bucket.title}`,
+                undo: async () => {
+                  await api.updateTask(task.id, { bucket_id: prevBucketId });
+                  await refreshTasks();
+                },
+                redo: async () => {
+                  await api.updateTask(task.id, { bucket_id: bucket.id });
+                  await refreshTasks();
+                },
+              });
+            }}
+            notify={notify}
+          />
+        </div>
 
-              <CalendarView
-                className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
-                calendarRef={calendarRef}
-                view={view}
-                settings={settings}
-                events={visibleEvents}
-                onDatesSet={(start, end, title) => {
-                  setRangeTitle(title);
-                  setRange((prev) =>
-                    prev && prev.start === start && prev.end === end ? prev : { start, end },
-                  );
-                }}
-                onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
-                onSlotContextMenu={(x, y, startIso) =>
-                  setContextMenu({ kind: "slot", x, y, startIso })
-                }
-                onEventClick={(event) => setDrawer({ kind: "event", event })}
-                onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
-                onEventDrop={handleMoveOrResize}
-                onEventResize={handleMoveOrResize}
-                onEventDragStart={(ev) => setDraggingEvent(ev)}
-                onEventDragStop={(ev, clientX, clientY) => {
-                  setDraggingEvent(null);
-                  if (isPointInDeleteZone(clientX, clientY)) {
-                    handleRequestDeleteEvent(ev);
-                  }
-                }}
-                onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
-                onToggleEventComplete={(ev) => {
-                  const nextDone = ev.completion_state !== "all_done";
-                  void api.completeEvent(ev.uid, nextDone).then(async () => {
-                    await Promise.all([refreshEvents(), refreshTasks()]);
-                  });
-                }}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <div
+          className={`workspace-stage workspace-stage-calendar ${mode === "calendar" ? "is-active" : "is-inactive"}`}
+          aria-hidden={mode !== "calendar"}
+        >
+          <TaskSidebar
+            className={`${!sidebarOpen ? "collapsed" : ""} ${mode === "calendar" && mobileNavOpen ? "mobile-drawer-open" : ""} ${mobileTab !== "tasks" ? "mobile-hidden" : ""}`}
+            onCloseMobileNav={() => setMobileNavOpen(false)}
+            calendars={calendars}
+            hiddenCalendars={settings.hidden_calendars}
+            onToggleCalendar={(id) => void handleToggleCalendar(id)}
+            onCalendarContextMenu={(calendar, x, y) =>
+              setContextMenu({ kind: "calendar", calendar, x, y })
+            }
+            onCreateCalendar={handleCreateCalendar}
+            onUpdateCalendar={handleUpdateCalendar}
+            onDeleteCalendar={handleDeleteCalendar}
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={setSelectedProjectId}
+            showDone={showDone}
+            onToggleShowDone={() => setShowDone((v) => !v)}
+            taskViewMode={settings.task_view_mode}
+            tasks={sidebarTasks}
+            onQuickAddTask={handleQuickAddTask}
+            onToggleTaskDone={handleToggleTaskDone}
+            onSelectTask={(task) => setDrawer({ kind: "task", task })}
+            onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
+            onTaskDragChange={setDraggingTask}
+            onTaskDragDelete={handleRequestDeleteTask}
+          />
+
+          <CalendarView
+            className={mobileTab !== "calendar" ? "mobile-hidden" : ""}
+            calendarRef={calendarRef}
+            view={view}
+            settings={settings}
+            events={visibleEvents}
+            onDatesSet={(start, end, title) => {
+              setRangeTitle(title);
+              setRange((prev) =>
+                prev && prev.start === start && prev.end === end ? prev : { start, end },
+              );
+            }}
+            onSelectSlot={(start, end, allDay) => setDrawer({ kind: "new-event", start, end, allDay })}
+            onSlotContextMenu={(x, y, startIso) =>
+              setContextMenu({ kind: "slot", x, y, startIso })
+            }
+            onEventClick={(event) => setDrawer({ kind: "event", event })}
+            onEventContextMenu={(event, x, y) => setContextMenu({ kind: "event", event, x, y })}
+            onEventDrop={handleMoveOrResize}
+            onEventResize={handleMoveOrResize}
+            onEventDragStart={(ev) => setDraggingEvent(ev)}
+            onEventDragStop={(ev, clientX, clientY) => {
+              setDraggingEvent(null);
+              if (isPointInDeleteZone(clientX, clientY)) {
+                handleRequestDeleteEvent(ev);
+              }
+            }}
+            onExternalTaskDrop={(taskId, startIso) => void handleExternalTaskDrop(taskId, startIso)}
+            onToggleEventComplete={(ev) => {
+              const nextDone = ev.completion_state !== "all_done";
+              void api.completeEvent(ev.uid, nextDone).then(async () => {
+                await Promise.all([refreshEvents(), refreshTasks()]);
+              });
+            }}
+            onSwipePrev={() => calendarRef.current?.getApi().prev()}
+            onSwipeNext={() => calendarRef.current?.getApi().next()}
+            onQuickAddAtDate={(dateYmd) => {
+              const start = new Date(`${dateYmd}T09:00:00`);
+              const end = new Date(start.getTime() + (settings.default_event_duration || 60) * 60 * 1000);
+              setDrawer({ kind: "new-event", start: start.toISOString(), end: end.toISOString(), allDay: false });
+            }}
+          />
+        </div>
 
         <AnimatePresence initial={false}>
           {drawer && (
@@ -1811,25 +1833,63 @@ export function App() {
         />
       )}
 
+      <QuickAddSheet
+        open={quickAddOpen}
+        initialKind={quickAddKind}
+        calendars={calendars}
+        projects={projects}
+        defaultCalendarId={settings.default_calendar_id}
+        defaultProjectId={settings.default_project_id}
+        defaultEventDuration={settings.default_event_duration || 60}
+        onClose={() => setQuickAddOpen(false)}
+        onCreateTask={async (payload) => {
+          const created = await api.createTask(payload);
+          setAllTasks((cur) => {
+            const next = [created, ...cur];
+            saveSnapshot({ tasks: next });
+            return next;
+          });
+          notify("Task added");
+        }}
+        onCreateEvent={async (payload) => {
+          await api.createEvent({
+            ...payload,
+            calendar_id: payload.calendar_id || settings.default_calendar_id || null,
+            timezone: settings.timezone,
+          });
+          await refreshEvents();
+          notify("Event created");
+        }}
+      />
+
       <MobileBottomBar
         mode={mode}
         openTaskCount={openTaskCount}
-        navOpen={mobileNavOpen}
+        searchOpen={showCommand}
+        settingsOpen={showSettings}
+        hideFab={Boolean(drawer || quickAddOpen || mobileNavOpen || showShares || pendingScope || pendingDelete)}
         onSelectMode={(next) => {
+          setShowCommand(false);
+          setShowSettings(false);
+          setMobileNavOpen(false);
           setMode(next);
           setMobileTab(next);
+        }}
+        onOpenSearch={() => {
           setMobileNavOpen(false);
+          setShowSettings(false);
+          setShowCommand((v) => !v);
+        }}
+        onOpenSettings={() => {
+          setMobileNavOpen(false);
+          setShowCommand(false);
+          setShowSettings((v) => !v);
         }}
         onAdd={() => {
           setMobileNavOpen(false);
-          if (mode === "calendar") {
-            openNewEventNow();
-          } else {
-            const input = document.querySelector<HTMLInputElement>(".tasks-quick-bar input");
-            input?.focus();
-          }
+          setQuickAddKind(mode === "calendar" ? "event" : "task");
+          setQuickAddOpen(true);
         }}
-        onToggleNav={() => setMobileNavOpen((v) => !v)}
       />
 
       <DragDeleteZone

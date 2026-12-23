@@ -1,8 +1,9 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin, {
+  type DateClickArg,
   type DropArg,
   type EventDragStartArg,
   type EventDragStopArg,
@@ -17,7 +18,7 @@ import type {
   EventInput,
   EventMountArg,
 } from "@fullcalendar/core";
-import { Check, Link2, Repeat } from "lucide-react";
+import { CalendarDays, Check, Link2, MapPin, Plus, Repeat } from "lucide-react";
 import type { CalendarEventItem, CalendarViewMode, UISettings } from "../types";
 
 interface CalendarViewProps {
@@ -37,6 +38,53 @@ interface CalendarViewProps {
   onEventDragStop?: (eventItem: CalendarEventItem, clientX: number, clientY: number) => void;
   onExternalTaskDrop: (taskId: number, startIso: string) => void;
   onToggleEventComplete: (eventItem: CalendarEventItem) => void;
+  onSwipePrev?: () => void;
+  onSwipeNext?: () => void;
+  onQuickAddAtDate?: (dateYmd: string) => void;
+}
+
+function localYmd(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatEventTime(ev: CalendarEventItem, clockFormat: "12h" | "24h"): string {
+  if (ev.all_day) return "All day";
+  const opts: Intl.DateTimeFormatOptions = {
+    hour: clockFormat === "12h" ? "numeric" : "2-digit",
+    minute: "2-digit",
+    hour12: clockFormat === "12h",
+  };
+  const s = new Date(ev.start);
+  const e = new Date(ev.end);
+  if (Number.isNaN(s.getTime())) return "";
+  const sStr = s.toLocaleTimeString([], opts);
+  if (Number.isNaN(e.getTime())) return sStr;
+  return `${sStr} – ${e.toLocaleTimeString([], opts)}`;
+}
+
+function formatDayHeading(ymd: string): { label: string; isToday: boolean } {
+  const today = localYmd(new Date());
+  const tom = new Date();
+  tom.setDate(tom.getDate() + 1);
+  const tomYmd = localYmd(tom);
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dateObj = new Date(y, (m || 1) - 1, d || 1);
+  const pretty = dateObj.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  if (ymd === today) return { label: `Today · ${pretty}`, isToday: true };
+  if (ymd === tomYmd) return { label: `Tomorrow · ${pretty}`, isToday: false };
+  return {
+    label: dateObj.toLocaleDateString([], {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    }),
+    isToday: false,
+  };
 }
 
 export function CalendarView({
@@ -56,8 +104,13 @@ export function CalendarView({
   onEventDragStop,
   onExternalTaskDrop,
   onToggleEventComplete,
+  onSwipePrev,
+  onSwipeNext,
+  onQuickAddAtDate,
 }: CalendarViewProps) {
   const ctxHandlersRef = useRef(new WeakMap<HTMLElement, (e: MouseEvent) => void>());
+  const swipeRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const [selectedMonthDay, setSelectedMonthDay] = useState<string>(() => localYmd(new Date()));
 
   const fcEvents: EventInput[] = useMemo(
     () =>
@@ -78,13 +131,63 @@ export function CalendarView({
     [events],
   );
 
+  // Events grouped by local YYYY-MM-DD for Agenda view and mobile Month day-preview
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, CalendarEventItem[]>();
+    const sorted = [...events].sort((a, b) => {
+      if (a.all_day !== b.all_day) return a.all_day ? -1 : 1;
+      return a.start.localeCompare(b.start);
+    });
+    for (const ev of sorted) {
+      const key = ev.all_day
+        ? ev.start.slice(0, 10)
+        : Number.isNaN(new Date(ev.start).getTime())
+          ? ev.start.slice(0, 10)
+          : localYmd(new Date(ev.start));
+      if (!key) continue;
+      map.set(key, [...(map.get(key) || []), ev]);
+    }
+    return map;
+  }, [events]);
+
+  const agendaDays = useMemo(() => {
+    return Array.from(eventsByDay.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ymd, items]) => ({ ymd, ...formatDayHeading(ymd), items }));
+  }, [eventsByDay]);
+
+  const selectedDayEvents = useMemo(
+    () => eventsByDay.get(selectedMonthDay) || [],
+    [eventsByDay, selectedMonthDay],
+  );
+
+  const selectedDayHeading = useMemo(
+    () => formatDayHeading(selectedMonthDay),
+    [selectedMonthDay],
+  );
+
   function handleDatesSet(arg: DatesSetArg) {
     onDatesSet(arg.start.toISOString(), arg.end.toISOString(), arg.view.title);
   }
 
   function handleSelect(arg: DateSelectArg) {
+    // On mobile Month view, tapping a day selects it for the bottom preview instead of popping New Event
+    if (
+      typeof window !== "undefined" &&
+      window.innerWidth <= 768 &&
+      arg.view.type === "dayGridMonth"
+    ) {
+      setSelectedMonthDay(arg.startStr.slice(0, 10));
+      arg.view.calendar.unselect();
+      return;
+    }
     onSelectSlot(arg.start.toISOString(), arg.end.toISOString(), arg.allDay);
     arg.view.calendar.unselect();
+  }
+
+  function handleDateClick(arg: DateClickArg) {
+    const ymd = arg.dateStr.slice(0, 10);
+    setSelectedMonthDay(ymd);
   }
 
   function handleEventClick(arg: EventClickArg) {
@@ -160,6 +263,36 @@ export function CalendarView({
     onSlotContextMenu(e.clientX, e.clientY, startIso);
   }
 
+  function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    // Skip swipe navigation on horizontally-scrollable week grid or while dragging events
+    if (
+      target?.closest(".fc-timeGridWeek-view") ||
+      target?.closest(".fc-event") ||
+      target?.closest("button")
+    ) {
+      return;
+    }
+    swipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      active: true,
+    };
+  }
+
+  function handleTouchEnd(e: React.TouchEvent<HTMLElement>) {
+    const st = swipeRef.current;
+    swipeRef.current = null;
+    if (!st?.active || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - st.x;
+    const dy = e.changedTouches[0].clientY - st.y;
+    if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.65) {
+      if (dx < 0) onSwipeNext?.();
+      else onSwipePrev?.();
+    }
+  }
+
   function renderEventContent(arg: EventContentArg) {
     const item = arg.event.extendedProps.item as CalendarEventItem | undefined;
     if (!item) return <span>{arg.event.title}</span>;
@@ -196,50 +329,186 @@ export function CalendarView({
     );
   }
 
+  function renderAgendaCard(ev: CalendarEventItem) {
+    const color = ev.color_hex || "#5B8DEF";
+    const hasLinks = ev.linked_total_count > 0;
+    const isAllDone = ev.completion_state === "all_done";
+    return (
+      <div
+        key={`${ev.uid}::${ev.occurrence_start || ev.start}`}
+        className={`agenda-event-card ${isAllDone ? "is-done" : ""}`}
+        style={{ "--agenda-color": color } as React.CSSProperties}
+        onClick={() => onEventClick(ev)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onEventClick(ev);
+          }
+        }}
+      >
+        <span className="agenda-color-bar" aria-hidden="true" />
+        <div className="agenda-event-main">
+          <div className="agenda-event-top">
+            <span className="agenda-event-title">{ev.title}</span>
+            {ev.is_recurring && <Repeat size={12} style={{ color: "var(--text-muted)", flexShrink: 0 }} />}
+          </div>
+          <div className="agenda-event-meta tabular">
+            <span>{formatEventTime(ev, settings.clock_format)}</span>
+            {ev.location && (
+              <span className="agenda-event-loc">
+                <MapPin size={11} /> {ev.location}
+              </span>
+            )}
+            {hasLinks && (
+              <span className="agenda-event-badge">
+                <Link2 size={10} /> {ev.linked_done_count}/{ev.linked_total_count}
+              </span>
+            )}
+          </div>
+        </div>
+        {hasLinks && (
+          <button
+            type="button"
+            className={`task-check ${isAllDone ? "checked" : ""}`}
+            aria-label={isAllDone ? "Mark linked tasks incomplete" : "Complete linked tasks"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleEventComplete(ev);
+            }}
+          >
+            {isAllDone && <Check size={11} strokeWidth={3} />}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const fcInitialView = view === "agenda" ? "dayGridMonth" : view;
+
   return (
-    <main className={`calendar-pane ${className}`} onContextMenu={handleContainerContextMenu}>
-      <FullCalendar
-        ref={calendarRef}
-        plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-        initialView={view}
-        headerToolbar={false}
-        height="100%"
-        nowIndicator
-        editable
-        selectable
-        selectMirror
-        droppable
-        dayMaxEvents
-        firstDay={settings.week_start}
-        timeZone={settings.force_timezone ? settings.timezone : "local"}
-        businessHours={{
-          daysOfWeek: [1, 2, 3, 4, 5],
-          startTime: settings.working_hours_start || "09:00",
-          endTime: settings.working_hours_end || "17:00",
-        }}
-        slotLabelFormat={{
-          hour: settings.clock_format === "12h" ? "numeric" : "2-digit",
-          minute: "2-digit",
-          hour12: settings.clock_format === "12h",
-        }}
-        eventTimeFormat={{
-          hour: settings.clock_format === "12h" ? "numeric" : "2-digit",
-          minute: "2-digit",
-          hour12: settings.clock_format === "12h",
-        }}
-        events={fcEvents}
-        datesSet={handleDatesSet}
-        select={handleSelect}
-        eventClick={handleEventClick}
-        eventDrop={handleEventDrop}
-        eventResize={handleEventResize}
-        eventDragStart={handleEventDragStart}
-        eventDragStop={handleEventDragStop}
-        eventDidMount={handleEventDidMount}
-        eventWillUnmount={handleEventWillUnmount}
-        drop={handleDrop}
-        eventContent={renderEventContent}
-      />
+    <main
+      className={`calendar-pane ${view === "dayGridMonth" ? "is-month-view" : ""} ${view === "agenda" ? "is-agenda-view" : ""} ${className}`}
+      onContextMenu={handleContainerContextMenu}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
+      <div className={`fc-shell ${view === "agenda" ? "fc-shell-hidden" : ""}`}>
+        <FullCalendar
+          ref={calendarRef}
+          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+          initialView={fcInitialView}
+          views={{
+            timeGrid3Day: {
+              type: "timeGrid",
+              duration: { days: 3 },
+              buttonText: "3-Day",
+            },
+          }}
+          headerToolbar={false}
+          height="100%"
+          nowIndicator
+          editable
+          selectable
+          selectMirror
+          droppable
+          dayMaxEvents
+          firstDay={settings.week_start}
+          timeZone={settings.force_timezone ? settings.timezone : "local"}
+          businessHours={{
+            daysOfWeek: [1, 2, 3, 4, 5],
+            startTime: settings.working_hours_start || "09:00",
+            endTime: settings.working_hours_end || "17:00",
+          }}
+          slotLabelFormat={{
+            hour: settings.clock_format === "12h" ? "numeric" : "2-digit",
+            minute: "2-digit",
+            hour12: settings.clock_format === "12h",
+          }}
+          eventTimeFormat={{
+            hour: settings.clock_format === "12h" ? "numeric" : "2-digit",
+            minute: "2-digit",
+            hour12: settings.clock_format === "12h",
+          }}
+          dayCellClassNames={(arg) =>
+            localYmd(arg.date) === selectedMonthDay ? ["mobile-selected-day"] : []
+          }
+          events={fcEvents}
+          datesSet={handleDatesSet}
+          select={handleSelect}
+          dateClick={handleDateClick}
+          eventClick={handleEventClick}
+          eventDrop={handleEventDrop}
+          eventResize={handleEventResize}
+          eventDragStart={handleEventDragStart}
+          eventDragStop={handleEventDragStop}
+          eventDidMount={handleEventDidMount}
+          eventWillUnmount={handleEventWillUnmount}
+          drop={handleDrop}
+          eventContent={renderEventContent}
+        />
+      </div>
+
+      {/* Native iOS-style Month Day Preview (shown on mobile below Month grid) */}
+      {view === "dayGridMonth" && (
+        <section className="mobile-month-agenda" aria-label={`Events for ${selectedDayHeading.label}`}>
+          <div className="mobile-month-agenda-header">
+            <span className={selectedDayHeading.isToday ? "is-today" : ""}>
+              {selectedDayHeading.label}
+            </span>
+            {onQuickAddAtDate && (
+              <button
+                type="button"
+                className="btn btn-ghost mobile-month-add-btn"
+                onClick={() => onQuickAddAtDate(selectedMonthDay)}
+              >
+                <Plus size={14} /> Add
+              </button>
+            )}
+          </div>
+          <div className="mobile-month-agenda-list">
+            {selectedDayEvents.length > 0 ? (
+              selectedDayEvents.map(renderAgendaCard)
+            ) : (
+              <div className="agenda-empty-day">No events scheduled</div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Full Agenda / Schedule list view */}
+      {view === "agenda" && (
+        <section className="agenda-view" aria-label="Schedule agenda">
+          {agendaDays.length > 0 ? (
+            agendaDays.map((day) => (
+              <div key={day.ymd} className="agenda-day-group">
+                <div className={`agenda-day-header ${day.isToday ? "is-today" : ""}`}>
+                  <span>{day.label}</span>
+                  <span className="nav-count tabular">{day.items.length}</span>
+                </div>
+                <div className="agenda-day-list">
+                  {day.items.map(renderAgendaCard)}
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="empty-state">
+              <CalendarDays size={30} style={{ opacity: 0.45 }} />
+              <div>No events in this date range.</div>
+              {onQuickAddAtDate && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onQuickAddAtDate(localYmd(new Date()))}
+                >
+                  <Plus size={14} /> New event
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </main>
   );
 }

@@ -1,70 +1,102 @@
-import { CalendarDays, CheckSquare, Plus, SlidersHorizontal } from "lucide-react";
+import { CalendarDays, CheckSquare, Plus, Search, Settings } from "lucide-react";
 import type { AppMode } from "../types";
 
 interface MobileBottomBarProps {
   mode: AppMode;
   openTaskCount: number;
-  navOpen: boolean;
+  searchOpen: boolean;
+  settingsOpen: boolean;
+  hideFab?: boolean;
   onSelectMode: (mode: AppMode) => void;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
   onAdd: () => void;
-  onToggleNav: () => void;
 }
 
 export function MobileBottomBar({
   mode,
   openTaskCount,
-  navOpen,
+  searchOpen,
+  settingsOpen,
+  hideFab = false,
   onSelectMode,
+  onOpenSearch,
+  onOpenSettings,
   onAdd,
-  onToggleNav,
 }: MobileBottomBarProps) {
+  const overlayOpen = searchOpen || settingsOpen;
+
   return (
-    <nav className="mobile-bottom-bar" aria-label="Mobile navigation">
-      <button
-        type="button"
-        className={`mobile-tab-btn ${mode === "calendar" && !navOpen ? "active" : ""}`}
-        onClick={() => onSelectMode("calendar")}
-        aria-label="Calendar"
-      >
-        <CalendarDays size={20} strokeWidth={mode === "calendar" ? 2.2 : 1.8} />
-        <span>Calendar</span>
-      </button>
+    <>
+      {!hideFab && !overlayOpen && (
+        <button
+          type="button"
+          className="mobile-fab-floating"
+          onClick={onAdd}
+          aria-label={mode === "calendar" ? "Quick add event" : "Quick add task"}
+        >
+          <Plus size={24} strokeWidth={2.4} />
+        </button>
+      )}
 
-      <button
-        type="button"
-        className="mobile-fab-inline"
-        onClick={onAdd}
-        aria-label={mode === "calendar" ? "New event" : "Add task"}
-      >
-        <Plus size={22} strokeWidth={2.4} />
-      </button>
+      <nav className="mobile-bottom-bar" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={`mobile-tab-btn ${mode === "calendar" && !overlayOpen ? "active" : ""}`}
+          onClick={() => onSelectMode("calendar")}
+          aria-label="Calendar"
+          aria-current={mode === "calendar" && !overlayOpen ? "page" : undefined}
+        >
+          <span className="mobile-tab-icon-wrap">
+            <CalendarDays size={21} strokeWidth={mode === "calendar" && !overlayOpen ? 2.25 : 1.8} />
+          </span>
+          <span>Calendar</span>
+        </button>
 
-      <button
-        type="button"
-        className={`mobile-tab-btn ${mode === "tasks" && !navOpen ? "active" : ""}`}
-        onClick={() => onSelectMode("tasks")}
-        aria-label="Tasks"
-      >
-        <span className="mobile-tab-icon-wrap">
-          <CheckSquare size={20} strokeWidth={mode === "tasks" ? 2.2 : 1.8} />
-          {openTaskCount > 0 && (
-            <span className="mobile-tab-badge tabular">
-              {openTaskCount > 99 ? "99+" : openTaskCount}
-            </span>
-          )}
-        </span>
-        <span>Tasks</span>
-      </button>
+        <button
+          type="button"
+          className={`mobile-tab-btn ${mode === "tasks" && !overlayOpen ? "active" : ""}`}
+          onClick={() => onSelectMode("tasks")}
+          aria-label="Tasks"
+          aria-current={mode === "tasks" && !overlayOpen ? "page" : undefined}
+        >
+          <span className="mobile-tab-icon-wrap">
+            <CheckSquare size={21} strokeWidth={mode === "tasks" && !overlayOpen ? 2.25 : 1.8} />
+            {openTaskCount > 0 && (
+              <span className="mobile-tab-badge tabular">
+                {openTaskCount > 99 ? "99+" : openTaskCount}
+              </span>
+            )}
+          </span>
+          <span>Tasks</span>
+        </button>
 
-      <button
-        type="button"
-        className={`mobile-tab-btn ${navOpen ? "active" : ""}`}
-        onClick={onToggleNav}
-        aria-label={mode === "calendar" ? "Calendars and quick tasks" : "Lists and projects"}
-      >
-        <SlidersHorizontal size={20} strokeWidth={navOpen ? 2.2 : 1.8} />
-        <span>{mode === "calendar" ? "Calendars" : "Lists"}</span>
-      </button>
-    </nav>
+        <button
+          type="button"
+          className={`mobile-tab-btn ${searchOpen ? "active" : ""}`}
+          onClick={onOpenSearch}
+          aria-label="Search"
+          aria-pressed={searchOpen}
+        >
+          <span className="mobile-tab-icon-wrap">
+            <Search size={21} strokeWidth={searchOpen ? 2.25 : 1.8} />
+          </span>
+          <span>Search</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-tab-btn ${settingsOpen ? "active" : ""}`}
+          onClick={onOpenSettings}
+          aria-label="Settings"
+          aria-pressed={settingsOpen}
+        >
+          <span className="mobile-tab-icon-wrap">
+            <Settings size={21} strokeWidth={settingsOpen ? 2.25 : 1.8} />
+          </span>
+          <span>Settings</span>
+        </button>
+      </nav>
+    </>
   );
 }

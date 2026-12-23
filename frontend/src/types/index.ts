@@ -1,5 +1,10 @@
 export type AppMode = "calendar" | "tasks";
-export type CalendarViewMode = "timeGridDay" | "timeGridWeek" | "dayGridMonth";
+export type CalendarViewMode =
+  | "timeGridDay"
+  | "timeGrid3Day"
+  | "timeGridWeek"
+  | "dayGridMonth"
+  | "agenda";
 export type TasksLayoutMode = "list" | "kanban";
 export type SmartListKey =
   | "all"

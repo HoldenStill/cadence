@@ -799,6 +799,34 @@ export function TasksView({
           </div>
         </div>
 
+        <div className="mobile-smart-chips" role="tablist" aria-label="Quick task lists">
+          {(
+            [
+              ["all", "All", counts.all],
+              ["today", "Today", counts.today],
+              ["upcoming", "Upcoming", counts.upcoming],
+              ["overdue", "Overdue", counts.overdue],
+              ["favorites", "Starred", counts.favorites],
+              ["completed", "Done", counts.completed],
+            ] as const
+          ).map(([key, label, count]) => {
+            const active = navMode.kind === "smart" && navMode.key === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`mobile-smart-chip ${active ? "active" : ""}`}
+                onClick={() => onChangeNavMode({ kind: "smart", key })}
+              >
+                <span>{label}</span>
+                {count > 0 && <span className="mobile-smart-chip-count tabular">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+
         <form className="tasks-quick-bar" onSubmit={handleQuickAdd}>
           <Plus size={15} style={{ color: "var(--text-muted)" }} />
           <input
@@ -968,152 +996,186 @@ export function TasksView({
                     const proj = projectMap.get(task.project_id);
                     const repeatLabel = describeTaskRepeat(task.repeat_after, task.repeat_mode);
                     const isCollapsed = collapsedIds.has(task.id);
-                    const rowStyle = task.hex_color
-                      ? {
-                          marginLeft: depth * 24,
-                          borderLeftWidth: 3,
-                          borderLeftColor: task.hex_color,
-                          background: `color-mix(in srgb, ${task.hex_color} 8%, var(--bg-surface))`,
-                        }
-                      : { marginLeft: depth * 24 };
                     return (
                       <div
                         key={task.id}
-                        className={`task-row ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
-                        style={rowStyle}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", String(task.id));
-                          e.dataTransfer.effectAllowed = "move";
-                          setDraggedTaskId(task.id);
-                          onTaskDragChange?.(task);
-                        }}
-                        onDragEnd={() => {
-                          setDraggedTaskId(null);
-                          setDragOverProjectId(null);
-                          onTaskDragChange?.(null);
-                        }}
-                        onClick={() => onSelectTask(task)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onTaskContextMenu(task, e.clientX, e.clientY);
-                        }}
+                        className={`swipe-reveal-row ${depth > 0 ? "is-subtask-row" : ""}`}
+                        style={{ "--tree-depth": depth } as React.CSSProperties}
                       >
-                        {childCount > 0 && taskViewMode === "tree" && (
+                        <div
+                          className={`task-row swipe-reveal-content ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
+                          style={
+                            task.hex_color
+                              ? {
+                                  borderLeftWidth: 3,
+                                  borderLeftColor: task.hex_color,
+                                  background: `color-mix(in srgb, ${task.hex_color} 8%, var(--bg-surface))`,
+                                }
+                              : undefined
+                          }
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/plain", String(task.id));
+                            e.dataTransfer.effectAllowed = "move";
+                            setDraggedTaskId(task.id);
+                            onTaskDragChange?.(task);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedTaskId(null);
+                            setDragOverProjectId(null);
+                            onTaskDragChange?.(null);
+                          }}
+                          onClick={() => onSelectTask(task)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            onTaskContextMenu(task, e.clientX, e.clientY);
+                          }}
+                        >
+                          {childCount > 0 && taskViewMode === "tree" && (
+                            <button
+                              type="button"
+                              className="tree-toggle"
+                              aria-label={isCollapsed ? "Expand subtasks" : "Collapse subtasks"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCollapse(task.id);
+                              }}
+                            >
+                              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="tree-toggle"
-                            aria-label={isCollapsed ? "Expand subtasks" : "Collapse subtasks"}
+                            className={`task-check ${task.done ? "checked" : ""}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              toggleCollapse(task.id);
+                              void onToggleTaskDone(task);
                             }}
+                            aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
                           >
-                            {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                            {task.done && <Check size={11} strokeWidth={3} />}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className={`task-check ${task.done ? "checked" : ""}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void onToggleTaskDone(task);
-                          }}
-                          aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
-                        >
-                          {task.done && <Check size={11} strokeWidth={3} />}
-                        </button>
 
-                        <button
-                          type="button"
-                          className={`star-btn ${task.is_favorite ? "active" : ""}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void onToggleFavorite(task);
-                          }}
-                          aria-label={task.is_favorite ? "Unfavorite task" : "Favorite task"}
-                        >
-                          <Star size={14} fill={task.is_favorite ? "currentColor" : "none"} />
-                        </button>
+                          <button
+                            type="button"
+                            className={`star-btn ${task.is_favorite ? "active" : ""}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onToggleFavorite(task);
+                            }}
+                            aria-label={task.is_favorite ? "Unfavorite task" : "Favorite task"}
+                          >
+                            <Star size={14} fill={task.is_favorite ? "currentColor" : "none"} />
+                          </button>
 
-                        <div className="task-row-main">
-                          <span className="task-row-title">{task.title}</span>
-                          <div className="task-row-chips">
-                            {proj && (
-                              <span className="chip">
+                          <div className="task-row-main">
+                            <span className="task-row-title">{task.title}</span>
+                            <div className="task-row-chips">
+                              {proj && (
+                                <span className="chip">
+                                  <span
+                                    className="project-dot"
+                                    style={{ background: proj.hex_color || "#5B8DEF", width: 7, height: 7 }}
+                                  />
+                                  {proj.title}
+                                </span>
+                              )}
+                              {taskViewMode === "flat" && task.parent_task_title && (
+                                <span className="chip">↳ {task.parent_task_title}</span>
+                              )}
+                              {task.priority > 0 && (
+                                <span className="chip" style={{ color: prio.color, borderColor: prio.color }}>
+                                  {prio.label}
+                                </span>
+                              )}
+                              {task.estimate_minutes ? (
+                                <span className="chip tabular">
+                                  <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
+                                </span>
+                              ) : null}
+                              {repeatLabel && (
+                                <span className="chip">
+                                  <Repeat size={10} /> {repeatLabel}
+                                </span>
+                              )}
+                              {task.subtasks.length > 0 && (
+                                <span className="chip tabular">
+                                  {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+                                </span>
+                              )}
+                              {task.label_items.map((lbl) => (
                                 <span
-                                  className="project-dot"
-                                  style={{ background: proj.hex_color || "#5B8DEF", width: 7, height: 7 }}
-                                />
-                                {proj.title}
-                              </span>
-                            )}
-                            {taskViewMode === "flat" && task.parent_task_title && (
-                              <span className="chip">↳ {task.parent_task_title}</span>
-                            )}
-                            {task.priority > 0 && (
-                              <span className="chip" style={{ color: prio.color, borderColor: prio.color }}>
-                                {prio.label}
-                              </span>
-                            )}
-                            {task.estimate_minutes ? (
-                              <span className="chip tabular">
-                                <Clock size={10} /> {formatEstimate(task.estimate_minutes)}
-                              </span>
-                            ) : null}
-                            {repeatLabel && (
-                              <span className="chip">
-                                <Repeat size={10} /> {repeatLabel}
-                              </span>
-                            )}
-                            {task.subtasks.length > 0 && (
-                              <span className="chip tabular">
-                                {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
-                              </span>
-                            )}
-                            {task.label_items.map((lbl) => (
-                              <span
-                                key={lbl.id}
-                                className="chip"
-                                style={{
-                                  borderColor: lbl.hex_color || "#5B8DEF",
-                                  color: lbl.hex_color || "#5B8DEF",
-                                }}
-                              >
-                                {lbl.title}
-                              </span>
-                            ))}
+                                  key={lbl.id}
+                                  className="chip"
+                                  style={{
+                                    borderColor: lbl.hex_color || "#5B8DEF",
+                                    color: lbl.hex_color || "#5B8DEF",
+                                  }}
+                                >
+                                  {lbl.title}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          {dueStr && (
+                            <span className={`due-pill tabular ${isOverdue ? "overdue" : ""}`}>
+                              {dueStr}
+                            </span>
+                          )}
+
+                          <div className="task-row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              title="Schedule on calendar"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onScheduleTask(task);
+                              }}
+                            >
+                              <Calendar size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              title="Delete task"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRequestDeleteTask(task);
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
                           </div>
                         </div>
 
-                        {dueStr && (
-                          <span className={`due-pill tabular ${isOverdue ? "overdue" : ""}`}>
-                            {dueStr}
-                          </span>
-                        )}
-
-                        <div className="task-row-actions">
+                        <div className="swipe-reveal-panel" role="group" aria-label={`Actions for ${task.title}`}>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-icon"
-                            title="Schedule on calendar"
+                            className="swipe-action-btn swipe-action-schedule"
+                            aria-label={`Schedule ${task.title}`}
                             onClick={(e) => {
                               e.stopPropagation();
+                              e.currentTarget.closest(".swipe-reveal-row")?.scrollTo({ left: 0, behavior: "smooth" });
                               void onScheduleTask(task);
                             }}
                           >
-                            <Calendar size={14} />
+                            <Calendar size={16} />
+                            <span>Schedule</span>
                           </button>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-icon"
-                            title="Delete task"
+                            className="swipe-action-btn swipe-action-delete"
+                            aria-label={`Delete ${task.title}`}
                             onClick={(e) => {
                               e.stopPropagation();
+                              e.currentTarget.closest(".swipe-reveal-row")?.scrollTo({ left: 0, behavior: "smooth" });
                               onRequestDeleteTask(task);
                             }}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={16} />
+                            <span>Delete</span>
                           </button>
                         </div>
                       </div>

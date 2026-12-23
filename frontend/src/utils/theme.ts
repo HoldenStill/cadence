@@ -48,4 +48,21 @@ export function applyThemeSettings(settings: Pick<UISettings, "theme" | "theme_p
   } catch {
     // ignore storage errors
   }
+
+  // Keep iOS Safari status bar & browser chrome synced with active theme/preset
+  try {
+    requestAnimationFrame(() => {
+      const bg = getComputedStyle(root).getPropertyValue("--bg-canvas").trim();
+      if (!bg) return;
+      let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!meta) {
+        meta = document.createElement("meta");
+        meta.name = "theme-color";
+        document.head.appendChild(meta);
+      }
+      meta.content = bg;
+    });
+  } catch {
+    // ignore DOM errors
+  }
 }

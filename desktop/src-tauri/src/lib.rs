@@ -5,6 +5,7 @@ mod proxy;
 mod reminders;
 mod settings;
 mod sync;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
 
 use chrono::Utc;
@@ -22,7 +23,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use sync::{export_bundle, import_bundle, replay_outbox, BundleStats, SyncStatusSnapshot};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::{RunEvent, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 pub struct AppState {
@@ -80,6 +84,7 @@ impl AppState {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn reregister_shortcut(app: &AppHandle, settings: &DesktopSettings) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -92,6 +97,11 @@ fn reregister_shortcut(app: &AppHandle, settings: &DesktopSettings) -> Result<()
         })
         .map_err(|e| format!("Invalid shortcut '{shortcut}': {e}"))?;
     }
+    Ok(())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn reregister_shortcut(_app: &AppHandle, _settings: &DesktopSettings) -> Result<(), String> {
     Ok(())
 }
 
@@ -613,27 +623,40 @@ fn get_local_backend_logs(state: State<AppState>) -> Vec<String> {
 // --- Window IPC ---
 #[tauri::command]
 fn close_quick_add(app: AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(win) = app.get_webview_window("quickadd") {
         let _ = win.destroy();
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
 #[tauri::command]
 fn open_main_window(app: AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tray::show_or_create_main_window(&app);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_or_create_main_window(app);
-        }))
+        .plugin(tauri_plugin_opener::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                tray::show_or_create_main_window(app);
+            }));
+    }
+
+    let app = builder
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -665,8 +688,11 @@ pub fn run() {
             let _ = state.open_active_db();
             app.manage(state);
 
-            let _ = tray::build_tray(app.handle());
-            let _ = reregister_shortcut(app.handle(), &loaded_settings);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let _ = tray::build_tray(app.handle());
+                let _ = reregister_shortcut(app.handle(), &loaded_settings);
+            }
 
             // Background sync loop (honors configurable sync_interval_seconds; 0 = manual only)
             let sync_handle = app.handle().clone();
@@ -734,6 +760,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     let close_to_tray = window
@@ -750,6 +777,8 @@ pub fn run() {
                     }
                 }
             }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_settings,
@@ -795,6 +824,7 @@ pub fn run() {
         .expect("error while building Cadence desktop");
 
     app.run(|app_handle, event| {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let RunEvent::ExitRequested { api, code, .. } = &event {
             let st = app_handle.state::<AppState>();
             let close_to_tray = st
@@ -809,10 +839,13 @@ pub fn run() {
                 return;
             }
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let RunEvent::Exit = event {
             // Ensure zero orphaned local backend processes on app exit
             let st = app_handle.state::<AppState>();
             st.local_backend.stop();
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = (app_handle, event);
     });
 }
