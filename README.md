@@ -10,12 +10,25 @@
 
 > **Desktop App Downloads:** Grab the latest Windows (`.exe` / `.msi`), macOS (`.dmg`), and Linux (`.AppImage` / `.deb`) installers from [**GitHub Releases**](https://github.com/holdenstill/cadence/releases/latest). The app ships client-only (~5 MB, ~50–120 MB RAM open / ~5–10 MB closed to tray) with offline SQLite cache + write queue and an **opt-in Local Backend** pack under **Settings → Desktop & Server**.
 
+### Quick Desktop Install (Linux)
+
+Installs the latest release AppImage to `~/.local/bin/cadence` with icon and app-menu launcher (no `sudo`, no `systemd` required — works on Artix/dinit, Arch, Debian, Ubuntu, Fedora):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/HoldenStill/cadence/main/scripts/install.sh | sh
+```
+
+- On a fresh Artix/Arch machine, install runtime libraries once if needed: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator libsecret`
+- Prefer inspecting first? Download `scripts/install.sh`, review it, then run `sh install.sh` (pin a version with `CADENCE_VERSION=v0.1.6`).
+- An AUR `PKGBUILD` template is also included at [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD).
+
 ---
 
 ## Features
 
 ### Unified Calendar & Full Tasks Suite
-- **Two-mode desktop workspace:** Switch seamlessly between **Calendar** (Day / Week / Month via FullCalendar with a collapsible task sidebar) and the full **Tasks** suite (Smart Lists, Projects, Labels, List & Kanban board views).
+- **Two-mode workspace with instant switching:** Switch instantaneously between **Calendar** (**Day / Week / Month** in the desktop top bar, plus **3-Day** and **Agenda** via shortcuts or Command Palette) and the full **Tasks** suite (Smart Lists, Projects, Labels, List & Kanban board views) with preserved scroll and date state.
+- **Native-feeling mobile & iOS PWA:** Installable web app manifest, full-bleed PNG icons, dynamic status-bar `theme-color` syncing, and lightweight app-shell service worker. Features a 4-tab bottom bar (*Calendar · Tasks · Search · Settings*), contextual floating **`+`** Quick Add bottom sheet, **Day / 3-Day / Month (with selected-day preview) / Agenda** views with swipe navigation, compact flat hairline-divided task rows with trailing subtask chevrons, collapsible filter/sort/view controls, and CSS Scroll Snap swipe-to-reveal **Schedule** / **Delete** actions.
 - **Signature time-blocking workflow:** Drag any task from the sidebar straight onto a calendar time slot to create a linked CalDAV event with symmetric completion badges and quick unlink/delete controls.
 - **Deeper task management:** Nested hierarchical subtasks (**Tree** or **Flat** view with parent inheritance & parent pill in the inspector), native per-task colors, priorities, favorites, time estimates, recurring tasks, drag-to-project, and persistent Vikunja Kanban bucket ordering.
 - **Recurrence & metadata:** Full `RFC 5545` `RRULE` builder with human-readable previews, `all` / `single` / `following` edit & delete scopes, per-event colors (mirrored to `.ics` `COLOR`), private overlay notes, and calendar create/edit/delete management.
@@ -157,7 +170,7 @@ Example MCP client snippet for Hermes Agent:
 | Shortcut | Action |
 | :--- | :--- |
 | `1` / `2` | Switch between **Calendar** and **Tasks** workspaces |
-| `D` / `W` / `M` | Day / Week / Month calendar view |
+| `D` / `3` / `W` / `M` / `A` | Day / 3-Day / Week / Month / Agenda calendar view |
 | `T` | Jump to Today |
 | `[` / `]` | Previous / Next period |
 | `N` | New event |
@@ -184,27 +197,23 @@ npx tsc --noEmit && npm run lint && npm run build
 
 ## Releases & CI/CD
 
-Docker image publishing and desktop releases are decoupled so routine web/mobile fixes update `ghcr.io/holdenstill/cadence:latest` without triggering expensive desktop matrix builds.
+All CI builds are **release-only** so routine pushes to `main` never trigger duplicate or unwanted builds, and Docker vs. Desktop can be released together or independently:
 
-| Action | Docker (`ghcr.io/...:latest`) | Desktop Installers | Local Backend Packs |
-| :--- | :--- | :--- | :--- |
-| Push to `main` touching `backend/**` or `frontend/**` | **Auto-builds `:latest`** | Skipped | Skipped |
-| Push to `main` touching docs / `desktop/` / CI only | Skipped | Skipped | Skipped |
-| Push to `main` with `[skip ci]` | Skipped | Skipped | Skipped |
-| Push a `v*` tag (`python scripts/release.py X.Y.Z`) | Builds `:latest` + `:X.Y.Z` | Builds & publishes | Builds & attaches |
-| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` | Toggle `build_backend_packs` |
-| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (toggle `tag_latest`) | — | — |
+| Command / Trigger | Docker (`ghcr.io/...`) | Desktop Installers & Packs |
+| :--- | :--- | :--- |
+| Push to `main` | Skipped | Skipped |
+| `python scripts/release.py X.Y.Z` (`vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Builds & publishes `vX.Y.Z` |
+| `python scripts/release.py X.Y.Z --only docker` (`docker-vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Skipped |
+| `python scripts/release.py X.Y.Z --only desktop` (`desktop-vX.Y.Z` tag) | Skipped | Builds & publishes `vX.Y.Z` |
+| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (optional `version` & `tag_latest`) | — |
+| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` / `build_backend_packs` |
 
-- Use `gh workflow run docker-publish.yml --ref main` to rebuild the Docker image on demand.
 - Uncheck `build_backend_packs` when running a UI-only desktop build manually to skip the 4 PyInstaller pack runners.
 
-## Documentation Index
+## Additional Guides
 - [`truenas_setup.md`](truenas_setup.md) — TrueNAS SCALE deployment guide (Compose YAML & Custom App UI)
-- [`docs/GOALS.md`](docs/GOALS.md) — Core goals, constraints & non-goals
-- [`docs/RESEARCH.md`](docs/RESEARCH.md) — Verified image tags, ports, API quirks & versions
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Topology, SQLite WAL schema, auth boundaries & NPM guide
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — Architecture Decision Records (ADRs)
-- [`docs/PROGRESS.md`](docs/PROGRESS.md) — Milestone verification log & container RAM stats
+- [`scripts/install.sh`](scripts/install.sh) — Universal Linux desktop installer (AppImage + `.desktop` launcher)
+- [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) — Arch/Artix AUR `cadence-bin` package template
 
 ## License
 Released under the [MIT License](LICENSE).
