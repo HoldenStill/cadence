@@ -48,6 +48,12 @@ function localYmd(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+function markerYmd(d: Date, forceTimezone: boolean): string {
+  // FullCalendar represents day-cell markers as UTC midnight when a named timeZone is set,
+  // and as local midnight when timeZone is "local".
+  return forceTimezone ? d.toISOString().slice(0, 10) : localYmd(d);
+}
+
 function formatEventTime(ev: CalendarEventItem, clockFormat: "12h" | "24h"): string {
   if (ev.all_day) return "All day";
   const opts: Intl.DateTimeFormatOptions = {
@@ -432,7 +438,9 @@ export function CalendarView({
             hour12: settings.clock_format === "12h",
           }}
           dayCellClassNames={(arg) =>
-            localYmd(arg.date) === selectedMonthDay ? ["mobile-selected-day"] : []
+            markerYmd(arg.date, Boolean(settings.force_timezone)) === selectedMonthDay
+              ? ["mobile-selected-day"]
+              : []
           }
           events={fcEvents}
           datesSet={handleDatesSet}

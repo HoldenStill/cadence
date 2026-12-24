@@ -538,8 +538,10 @@ export function App() {
         setMode("tasks");
         setMobileTab("tasks");
       } else if (k === "d") changeView("timeGridDay");
+      else if (k === "3") changeView("timeGrid3Day");
       else if (k === "w") changeView("timeGridWeek");
       else if (k === "m") changeView("dayGridMonth");
+      else if (k === "a") changeView("agenda");
       else if (k === "t") calendarRef.current?.getApi().today();
       else if (k === "n") openNewEventNow();
       else if (e.key === "[") calendarRef.current?.getApi().prev();
