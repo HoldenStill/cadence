@@ -1,0 +1,53 @@
+# Maintainer: HoldenStill <https://github.com/HoldenStill/cadence>
+pkgname=cadence-bin
+pkgver=0.1.6
+pkgrel=1
+pkgdesc="Lightweight unified calendar, task manager, and planner (Tauri v2 desktop client)"
+arch=('x86_64')
+url="https://github.com/HoldenStill/cadence"
+license=('MIT')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libayatana-appindicator'
+  'libsecret'
+)
+provides=('cadence')
+conflicts=('cadence')
+options=('!strip')
+source=(
+  "${pkgname}-${pkgver}.AppImage::https://github.com/HoldenStill/cadence/releases/download/v${pkgver}/Cadence_${pkgver}_amd64.AppImage"
+  "cadence-${pkgver}.svg::https://raw.githubusercontent.com/HoldenStill/cadence/v${pkgver}/frontend/public/favicon.svg"
+)
+# Update with: updpkgsums  (from pacman-contrib)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  chmod +x "${srcdir}/${pkgname}-${pkgver}.AppImage"
+  cd "${srcdir}"
+  rm -rf squashfs-root
+  "./${pkgname}-${pkgver}.AppImage" --appimage-extract >/dev/null
+}
+
+package() {
+  install -dm755 "${pkgdir}/opt/cadence"
+  cp -a "${srcdir}/squashfs-root/." "${pkgdir}/opt/cadence/"
+
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -s "/opt/cadence/AppRun" "${pkgdir}/usr/bin/cadence"
+
+  install -Dm644 "${srcdir}/cadence-${pkgver}.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/cadence.svg"
+
+  install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/cadence.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Cadence
+Comment=Unified calendar, task manager, and planner
+Exec=cadence
+Icon=cadence
+Terminal=false
+Categories=Office;Calendar;Utility;
+StartupWMClass=cadence-desktop
+EOF
+}
