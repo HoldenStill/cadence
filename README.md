@@ -10,6 +10,14 @@
 
 > **Desktop App Downloads:** Grab the latest Windows (`.exe` / `.msi`), macOS (`.dmg`), and Linux (`.AppImage` / `.deb`) installers from [**GitHub Releases**](https://github.com/holdenstill/cadence/releases/latest). The app ships client-only (~5 MB, ~50–120 MB RAM open / ~5–10 MB closed to tray) with offline SQLite cache + write queue and an **opt-in Local Backend** pack under **Settings → Desktop & Server**.
 
+### Quick iOS App Install (AltStore / SideStore — Free Apple ID)
+
+Cadence ships an isolated, sideloadable unsigned `.ipa` (`com.cadence.ios`) with an edge-to-edge `WKWebView`, native UIKit `UITabBar` (SF Symbols, automatic frosted blur / Liquid Glass on iOS 26+), native haptics, offline SQLite cache, and pre-scheduled local reminders (capped at 60 slots to respect iOS limits without requiring paid APNs push).
+
+- **Add Source (SideStore or AltStore):** `https://raw.githubusercontent.com/HoldenStill/cadence/ios-feed/altstore-source.json`
+- **Or download manually:** Grab `Cadence-unsigned.ipa` from an `ios-v*` / `v*` [**GitHub Release**](https://github.com/holdenstill/cadence/releases) and install with SideStore or AltStore.
+- **Free Apple ID notes:** Uses **1 App ID** (no widgets/extensions in v1) and requires a 7-day refresh (wireless on-device via SideStore, or Wi-Fi via AltServer for AltStore). Allow **Local Network** permission if connecting to a LAN or Tailscale address.
+
 ### Quick Desktop Install (Linux)
 
 Installs the latest release AppImage to `~/.local/bin/cadence` with icon and app-menu launcher (no `sudo`, no `systemd` required — works on Artix/dinit, Arch, Debian, Ubuntu, Fedora):
@@ -197,18 +205,21 @@ npx tsc --noEmit && npm run lint && npm run build
 
 ## Releases & CI/CD
 
-All CI builds are **release-only** so routine pushes to `main` never trigger duplicate or unwanted builds, and Docker vs. Desktop can be released together or independently:
+All CI builds are **release-only** so routine pushes to `main` never trigger duplicate or unwanted builds, and Docker, Desktop, and iOS can be released together or independently:
 
-| Command / Trigger | Docker (`ghcr.io/...`) | Desktop Installers & Packs |
-| :--- | :--- | :--- |
-| Push to `main` | Skipped | Skipped |
-| `python scripts/release.py X.Y.Z` (`vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Builds & publishes `vX.Y.Z` |
-| `python scripts/release.py X.Y.Z --only docker` (`docker-vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Skipped |
-| `python scripts/release.py X.Y.Z --only desktop` (`desktop-vX.Y.Z` tag) | Skipped | Builds & publishes `vX.Y.Z` |
-| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (optional `version` & `tag_latest`) | — |
-| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` / `build_backend_packs` |
+| Command / Trigger | Docker (`ghcr.io/...`) | Desktop Installers & Packs | iOS Unsigned `.ipa` |
+| :--- | :--- | :--- | :--- |
+| Push to `main` | Skipped | Skipped | Skipped |
+| `python scripts/release.py X.Y.Z` (`vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Builds & publishes `vX.Y.Z` | Builds & attaches to `vX.Y.Z` + updates `ios-feed` |
+| `python scripts/release.py X.Y.Z --only docker` (`docker-vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Skipped | Skipped |
+| `python scripts/release.py X.Y.Z --only desktop` (`desktop-vX.Y.Z` tag) | Skipped | Builds & publishes `vX.Y.Z` | Skipped |
+| `python scripts/release.py X.Y.Z --only ios` (`ios-vX.Y.Z` tag) | Skipped | Skipped | Bumps `ios/` only, builds `.ipa` & updates `ios-feed` |
+| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (optional `version` & `tag_latest`) | — | — |
+| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` / `build_backend_packs` | — |
+| **Actions → Release Cadence iOS (Unsigned IPA) → Run workflow** | — | — | Builds unsigned `.ipa` artifact |
 
 - Uncheck `build_backend_packs` when running a UI-only desktop build manually to skip the 4 PyInstaller pack runners.
+- Desktop and iOS share the pure-Rust core crate (`crates/cadence-core`) via a Cargo workspace while staying independently configurable and versioned (`desktop/` vs `ios/`). The iOS UI has its own isolated Vite entry (`frontend/ios.html` → `dist-ios/`).
 
 ## Additional Guides
 - [`truenas_setup.md`](truenas_setup.md) — TrueNAS SCALE deployment guide (Compose YAML & Custom App UI)
