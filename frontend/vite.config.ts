@@ -20,6 +20,16 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         quickadd: resolve(__dirname, "quickadd.html"),
       },
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@fullcalendar")) return "vendor-fullcalendar";
+          if (id.includes("framer-motion") || id.includes("/motion/")) return "vendor-motion";
+          if (id.includes("lucide-react")) return "vendor-icons";
+          if (id.includes("react-dom") || id.includes("/react/")) return "vendor-react";
+          return undefined;
+        },
+      },
     },
   },
 });

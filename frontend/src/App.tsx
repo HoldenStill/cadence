@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type FullCalendar from "@fullcalendar/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { api, ApiError } from "./api/client";
@@ -11,7 +11,6 @@ import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
 import { DragDeleteZone } from "./components/DragDeleteZone";
 import { isPointInDeleteZone } from "./utils/drag";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
-import { LocalBackendConfirmModal } from "./components/LocalBackendConfirmModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { QuickAddSheet, type QuickAddKind } from "./components/QuickAddSheet";
@@ -19,10 +18,20 @@ import { MobileBottomBar } from "./components/MobileBottomBar";
 import { ScopeDialog } from "./components/ScopeDialog";
 import { ServerOnboarding } from "./components/ServerOnboarding";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
-import { ShareFeedsModal } from "./components/ShareFeedsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
+
+const LocalBackendConfirmModal = lazy(() =>
+  import("./components/LocalBackendConfirmModal").then((m) => ({
+    default: m.LocalBackendConfirmModal,
+  })),
+);
+const ShareFeedsModal = lazy(() =>
+  import("./components/ShareFeedsModal").then((m) => ({
+    default: m.ShareFeedsModal,
+  })),
+);
 import { clearSnapshot, loadSnapshot, saveSnapshot } from "./utils/cache";
 import { applyThemeSettings } from "./utils/theme";
 import { useUndoHistory } from "./utils/useUndoHistory";
@@ -600,20 +609,22 @@ export function App() {
           onOpenLocalSetup={() => setShowOnboardingLocalConfirm(true)}
         />
         {showOnboardingLocalConfirm && (
-          <LocalBackendConfirmModal
-            notify={notify}
-            onClose={() => setShowOnboardingLocalConfirm(false)}
-            onInstalled={() => {
-              setShowOnboardingLocalConfirm(false);
-              void desktop
-                .startLocalBackend()
-                .then(() => {
-                  setNeedsServerSetup(false);
-                  setAuthenticated(true);
-                })
-                .catch((err) => notify(err instanceof Error ? err.message : "Failed to start local backend"));
-            }}
-          />
+          <Suspense fallback={null}>
+            <LocalBackendConfirmModal
+              notify={notify}
+              onClose={() => setShowOnboardingLocalConfirm(false)}
+              onInstalled={() => {
+                setShowOnboardingLocalConfirm(false);
+                void desktop
+                  .startLocalBackend()
+                  .then(() => {
+                    setNeedsServerSetup(false);
+                    setAuthenticated(true);
+                  })
+                  .catch((err) => notify(err instanceof Error ? err.message : "Failed to start local backend"));
+              }}
+            />
+          </Suspense>
         )}
       </>
     );
@@ -1824,11 +1835,13 @@ export function App() {
       )}
 
       {showShares && (
-        <ShareFeedsModal
-          calendars={calendars}
-          onClose={() => setShowShares(false)}
-          notify={notify}
-        />
+        <Suspense fallback={null}>
+          <ShareFeedsModal
+            calendars={calendars}
+            onClose={() => setShowShares(false)}
+            notify={notify}
+          />
+        </Suspense>
       )}
 
       {pendingScope && (
