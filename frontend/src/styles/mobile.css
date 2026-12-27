@@ -28,6 +28,17 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+}
+
+.calendar-swipe-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  will-change: transform, opacity;
 }
 
 .fc-shell {

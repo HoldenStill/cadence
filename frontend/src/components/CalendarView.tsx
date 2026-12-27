@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
@@ -93,7 +93,7 @@ function formatDayHeading(ymd: string): { label: string; isToday: boolean } {
   };
 }
 
-export function CalendarView({
+export const CalendarView = memo(function CalendarView({
   className = "",
   calendarRef,
   view,
@@ -115,7 +115,15 @@ export function CalendarView({
   onQuickAddAtDate,
 }: CalendarViewProps) {
   const ctxHandlersRef = useRef(new WeakMap<HTMLElement, (e: MouseEvent) => void>());
-  const swipeRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const swipeSurfaceRef = useRef<HTMLDivElement>(null);
+  const swipeTimerRef = useRef<number | null>(null);
+  const swipeRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    dx: number;
+    axis: "pending" | "h" | "v";
+  } | null>(null);
   const [selectedMonthDay, setSelectedMonthDay] = useState<string>(() => localYmd(new Date()));
 
   const fcEvents: EventInput[] = useMemo(
@@ -269,6 +277,14 @@ export function CalendarView({
     onSlotContextMenu(e.clientX, e.clientY, startIso);
   }
 
+  function applySwipeTransform(tx: string, opacity: string, transition: string) {
+    const el = swipeSurfaceRef.current;
+    if (!el) return;
+    el.style.transition = transition;
+    el.style.transform = tx;
+    el.style.opacity = opacity;
+  }
+
   function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
     if (e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
@@ -276,27 +292,80 @@ export function CalendarView({
     if (
       target?.closest(".fc-timeGridWeek-view") ||
       target?.closest(".fc-event") ||
-      target?.closest("button")
+      target?.closest("button") ||
+      target?.closest("input")
     ) {
       return;
+    }
+    if (swipeTimerRef.current !== null) {
+      window.clearTimeout(swipeTimerRef.current);
+      swipeTimerRef.current = null;
     }
     swipeRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
-      active: true,
+      t: performance.now(),
+      dx: 0,
+      axis: "pending",
     };
   }
 
-  function handleTouchEnd(e: React.TouchEvent<HTMLElement>) {
+  function handleTouchMove(e: React.TouchEvent<HTMLElement>) {
+    const st = swipeRef.current;
+    if (!st || e.touches.length !== 1 || st.axis === "v") return;
+    const dx = e.touches[0].clientX - st.x;
+    const dy = e.touches[0].clientY - st.y;
+    if (st.axis === "pending") {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        st.axis = "h";
+      } else {
+        st.axis = "v";
+        return;
+      }
+    }
+    st.dx = dx;
+    const damped = dx * 0.48;
+    const fade = 1 - Math.min(Math.abs(dx) / 520, 0.28);
+    applySwipeTransform(`translate3d(${damped}px, 0, 0)`, String(fade), "none");
+  }
+
+  function handleTouchEnd() {
     const st = swipeRef.current;
     swipeRef.current = null;
-    if (!st?.active || e.changedTouches.length !== 1) return;
-    const dx = e.changedTouches[0].clientX - st.x;
-    const dy = e.changedTouches[0].clientY - st.y;
-    if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.65) {
-      if (dx < 0) onSwipeNext?.();
-      else onSwipePrev?.();
+    if (!st || st.axis !== "h") return;
+    const dt = Math.max(1, performance.now() - st.t);
+    const velocity = Math.abs(st.dx) / dt;
+    const shouldCommit = Math.abs(st.dx) >= 60 || (Math.abs(st.dx) >= 28 && velocity > 0.35);
+
+    if (!shouldCommit) {
+      applySwipeTransform(
+        "translate3d(0, 0, 0)",
+        "1",
+        "transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease",
+      );
+      return;
     }
+
+    const dir = st.dx < 0 ? 1 : -1; // 1 = next, -1 = prev
+    applySwipeTransform(
+      `translate3d(${dir * -45}%, 0, 0)`,
+      "0",
+      "transform 115ms cubic-bezier(0.32, 0.72, 0, 1), opacity 110ms ease",
+    );
+    swipeTimerRef.current = window.setTimeout(() => {
+      if (dir === 1) onSwipeNext?.();
+      else onSwipePrev?.();
+      applySwipeTransform(`translate3d(${dir * 26}%, 0, 0)`, "0", "none");
+      // Force layout before animating into resting position
+      void swipeSurfaceRef.current?.offsetWidth;
+      applySwipeTransform(
+        "translate3d(0, 0, 0)",
+        "1",
+        "transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease",
+      );
+      swipeTimerRef.current = null;
+    }, 115);
   }
 
   function renderEventContent(arg: EventContentArg) {
@@ -398,8 +467,11 @@ export function CalendarView({
       className={`calendar-pane ${view === "dayGridMonth" ? "is-month-view" : ""} ${view === "agenda" ? "is-agenda-view" : ""} ${className}`}
       onContextMenu={handleContainerContextMenu}
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
     >
+      <div ref={swipeSurfaceRef} className="calendar-swipe-surface">
       <div className={`fc-shell ${view === "agenda" ? "fc-shell-hidden" : ""}`}>
         <FullCalendar
           ref={calendarRef}
@@ -517,6 +589,7 @@ export function CalendarView({
           )}
         </section>
       )}
+      </div>
     </main>
   );
-}
+});
