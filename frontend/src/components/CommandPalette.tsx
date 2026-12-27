@@ -1,25 +1,42 @@
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { CalendarDays, CheckSquare, Search, X, Zap } from "lucide-react";
 import type { AppMode, CalendarEventItem, CalendarViewMode, TaskItem } from "../types";
+
+export interface CommandPaletteAction {
+  type: string;
+  mode?: AppMode;
+  view?: CalendarViewMode;
+  event?: CalendarEventItem;
+  task?: TaskItem;
+}
 
 interface CommandPaletteProps {
   events: CalendarEventItem[];
   tasks: TaskItem[];
+  variant?: "modal" | "page";
   onClose: () => void;
-  onAction: (action: {
-    type: string;
-    mode?: AppMode;
-    view?: CalendarViewMode;
-    event?: CalendarEventItem;
-    task?: TaskItem;
-  }) => void;
+  onAction: (action: CommandPaletteAction) => void;
 }
 
-export function CommandPalette({ events, tasks, onClose, onAction }: CommandPaletteProps) {
-  const [query, setQuery] = useState("");
+interface SearchEntry {
+  id: string;
+  label: string;
+  hint: string;
+  run: () => void;
+}
 
-  const items = useMemo(() => {
-    const base = [
+export function CommandPalette({
+  events,
+  tasks,
+  variant = "modal",
+  onClose,
+  onAction,
+}: CommandPaletteProps) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+
+  const { actionItems, taskItems, eventItems } = useMemo(() => {
+    const base: SearchEntry[] = [
       { id: "mode-cal", label: "Open Calendar workspace", hint: "1", run: () => onAction({ type: "mode", mode: "calendar" }) },
       { id: "mode-tasks", label: "Open Tasks workspace", hint: "2", run: () => onAction({ type: "mode", mode: "tasks" }) },
       { id: "new-event", label: "Create new event", hint: "N", run: () => onAction({ type: "new-event" }) },
@@ -30,23 +47,126 @@ export function CommandPalette({ events, tasks, onClose, onAction }: CommandPale
       { id: "month", label: "Switch to Month view", hint: "M", run: () => onAction({ type: "view", view: "dayGridMonth" }) },
       { id: "agenda", label: "Switch to Agenda view", hint: "A", run: () => onAction({ type: "view", view: "agenda" }) },
       { id: "theme", label: "Toggle dark / light theme", hint: "", run: () => onAction({ type: "theme" }) },
+      { id: "settings", label: "Open Settings", hint: "", run: () => onAction({ type: "mode", mode: "settings" }) },
     ];
-    const taskItems = tasks.slice(0, 12).map((t) => ({
-      id: `task-${t.id}`,
-      label: `Task: ${t.title}`,
-      hint: t.done ? "Done" : "",
-      run: () => onAction({ type: "select-task", task: t }),
-    }));
-    const eventItems = events.slice(0, 12).map((e) => ({
-      id: `ev-${e.uid}-${e.start}`,
-      label: `Event: ${e.title}`,
-      hint: e.start.slice(0, 10),
-      run: () => onAction({ type: "select-event", event: e }),
-    }));
-    const all = [...base, ...taskItems, ...eventItems];
-    const q = query.trim().toLowerCase();
-    return q ? all.filter((item) => item.label.toLowerCase().includes(q)) : all;
-  }, [query, tasks, events, onAction]);
+
+    const matchedActions = q
+      ? base.filter((item) => item.label.toLowerCase().includes(q))
+      : base;
+
+    // Filter ALL tasks/events BEFORE slicing so older items are never silently hidden
+    const matchedTasks: SearchEntry[] = tasks
+      .filter(
+        (t) =>
+          !q ||
+          t.title.toLowerCase().includes(q) ||
+          (t.description || "").toLowerCase().includes(q) ||
+          t.labels.some((l) => l.toLowerCase().includes(q)),
+      )
+      .slice(0, q ? 30 : 12)
+      .map((t) => ({
+        id: `task-${t.id}`,
+        label: t.title,
+        hint: t.done ? "Done" : t.due_date ? t.due_date.slice(0, 10) : "",
+        run: () => onAction({ type: "select-task", task: t }),
+      }));
+
+    const matchedEvents: SearchEntry[] = events
+      .filter(
+        (e) =>
+          !q ||
+          e.title.toLowerCase().includes(q) ||
+          (e.location || "").toLowerCase().includes(q) ||
+          (e.description || "").toLowerCase().includes(q),
+      )
+      .slice(0, q ? 30 : 12)
+      .map((e) => ({
+        id: `ev-${e.uid}-${e.start}`,
+        label: e.title,
+        hint: e.start.slice(0, 10),
+        run: () => onAction({ type: "select-event", event: e }),
+      }));
+
+    return {
+      actionItems: matchedActions,
+      taskItems: matchedTasks,
+      eventItems: matchedEvents,
+    };
+  }, [q, tasks, events, onAction]);
+
+  const totalCount = actionItems.length + taskItems.length + eventItems.length;
+
+  const renderSection = (
+    title: string,
+    icon: React.ReactNode,
+    entries: SearchEntry[],
+    shouldCloseOnSelect: boolean,
+  ) => {
+    if (entries.length === 0) return null;
+    return (
+      <div className="search-section">
+        <div className="search-section-header">
+          {icon}
+          <span>{title}</span>
+        </div>
+        {entries.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="cmd-item"
+            onClick={() => {
+              item.run();
+              if (shouldCloseOnSelect) onClose();
+            }}
+          >
+            <span className="search-item-label">{item.label}</span>
+            {item.hint && <span className="kbd tabular">{item.hint}</span>}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  if (variant === "page") {
+    return (
+      <section className="search-page" aria-label="Search events, tasks, and actions">
+        <div className="search-page-bar">
+          <div className="search-page-input-wrap">
+            <Search size={16} className="search-page-icon" aria-hidden="true" />
+            <input
+              type="search"
+              className="search-page-input"
+              placeholder="Search tasks, events, or actions..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+            {query && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon search-clear-btn"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="search-page-results">
+          {renderSection("Tasks", <CheckSquare size={12} />, taskItems, false)}
+          {renderSection("Events", <CalendarDays size={12} />, eventItems, false)}
+          {renderSection("Quick actions", <Zap size={12} />, actionItems, false)}
+          {totalCount === 0 && (
+            <div className="empty-state">
+              <Search size={28} style={{ opacity: 0.4 }} />
+              <div>No matching tasks, events, or actions.</div>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -70,22 +190,11 @@ export function CommandPalette({ events, tasks, onClose, onAction }: CommandPale
             <X size={16} />
           </button>
         </div>
-        <div className="modal-body" style={{ maxHeight: 340, overflowY: "auto", gap: 4 }}>
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="cmd-item"
-              onClick={() => {
-                item.run();
-                onClose();
-              }}
-            >
-              <span>{item.label}</span>
-              {item.hint && <span className="kbd tabular">{item.hint}</span>}
-            </button>
-          ))}
-          {items.length === 0 && (
+        <div className="modal-body" style={{ maxHeight: 380, overflowY: "auto", gap: 8 }}>
+          {renderSection("Quick actions", <Zap size={12} />, actionItems, true)}
+          {renderSection("Tasks", <CheckSquare size={12} />, taskItems, true)}
+          {renderSection("Events", <CalendarDays size={12} />, eventItems, true)}
+          {totalCount === 0 && (
             <div style={{ color: "var(--text-muted)", padding: 8, fontSize: 13 }}>
               No matching commands or items.
             </div>

@@ -132,6 +132,9 @@ export function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
 
   const [mode, setMode] = useState<AppMode>(initialUI.mode);
+  const lastWorkspaceModeRef = useRef<"calendar" | "tasks">(
+    initialUI.mode === "tasks" ? "tasks" : "calendar",
+  );
   const [view, setView] = useState<CalendarViewMode>(initialUI.view);
   const [tasksLayout, setTasksLayout] = useState<TasksLayoutMode>(initialUI.tasksLayout);
   const [tasksNav, setTasksNav] = useState<TasksNavState>(initialUI.tasksNav);
@@ -157,7 +160,9 @@ export function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<"calendar" | "tasks">(initialUI.mode);
+  const [mobileTab, setMobileTab] = useState<"calendar" | "tasks">(
+    initialUI.mode === "tasks" ? "tasks" : "calendar",
+  );
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [showDone, setShowDone] = useState(false);
 
@@ -197,12 +202,17 @@ export function App() {
 
   // Persist current view to URL hash + localStorage
   useEffect(() => {
-    const state: PersistedUIState = { mode, view, tasksLayout, tasksNav };
+    if (mode === "calendar" || mode === "tasks") {
+      lastWorkspaceModeRef.current = mode;
+    }
+    const persistedMode: AppMode =
+      mode === "calendar" || mode === "tasks" ? mode : lastWorkspaceModeRef.current;
+    const state: PersistedUIState = { mode: persistedMode, view, tasksLayout, tasksNav };
     try {
       localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(state));
       if (mode === "calendar") {
         window.history.replaceState(null, "", `#calendar/${view}`);
-      } else {
+      } else if (mode === "tasks") {
         const navSeg =
           tasksNav.kind === "project"
             ? `project/${tasksNav.projectId}`
@@ -1186,7 +1196,7 @@ export function App() {
           onSyncNow={() => void handleManualSync()}
           onChangeMode={(next) => {
             setMode(next);
-            setMobileTab(next);
+            if (next === "calendar" || next === "tasks") setMobileTab(next);
           }}
         />
 
@@ -1324,6 +1334,45 @@ export function App() {
             }}
           />
         </div>
+
+        {mode === "search" && (
+          <div className="workspace-stage is-active">
+            <CommandPalette
+              variant="page"
+              events={visibleEvents}
+              tasks={allTasks}
+              onClose={() => setMode(lastWorkspaceModeRef.current)}
+              onAction={(action) => {
+                if (action.type === "mode" && action.mode) {
+                  if (action.mode === "settings") {
+                    setShowSettings(true);
+                  } else {
+                    setMode(action.mode);
+                    if (action.mode === "calendar" || action.mode === "tasks") {
+                      setMobileTab(action.mode);
+                    }
+                  }
+                } else if (action.type === "new-event") {
+                  setMode("calendar");
+                  setMobileTab("calendar");
+                  openNewEventNow();
+                } else if (action.type === "today") {
+                  setMode("calendar");
+                  setMobileTab("calendar");
+                  calendarRef.current?.getApi().today();
+                } else if (action.type === "view" && action.view) {
+                  changeView(action.view);
+                } else if (action.type === "theme") {
+                  void updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" });
+                } else if (action.type === "select-task" && action.task) {
+                  setDrawer({ kind: "task", task: action.task });
+                } else if (action.type === "select-event" && action.event) {
+                  setDrawer({ kind: "event", event: action.event });
+                }
+              }}
+            />
+          </div>
+        )}
 
         <AnimatePresence initial={false}>
           {drawer && (
@@ -1720,8 +1769,14 @@ export function App() {
           onClose={() => setShowCommand(false)}
           onAction={(action) => {
             if (action.type === "mode" && action.mode) {
-              setMode(action.mode);
-              setMobileTab(action.mode);
+              if (action.mode === "settings") {
+                setShowSettings(true);
+              } else {
+                setMode(action.mode);
+                if (action.mode === "calendar" || action.mode === "tasks") {
+                  setMobileTab(action.mode);
+                }
+              }
             } else if (action.type === "new-event") openNewEventNow();
             else if (action.type === "today") calendarRef.current?.getApi().today();
             else if (action.type === "view" && action.view) changeView(action.view);
@@ -1875,12 +1930,17 @@ export function App() {
           setShowSettings(false);
           setMobileNavOpen(false);
           setMode(next);
-          setMobileTab(next);
+          if (next === "calendar" || next === "tasks") setMobileTab(next);
         }}
         onOpenSearch={() => {
           setMobileNavOpen(false);
           setShowSettings(false);
-          setShowCommand((v) => !v);
+          setShowCommand(false);
+          if (typeof window !== "undefined" && window.innerWidth <= 768) {
+            setMode((cur) => (cur === "search" ? lastWorkspaceModeRef.current : "search"));
+          } else {
+            setShowCommand((v) => !v);
+          }
         }}
         onOpenSettings={() => {
           setMobileNavOpen(false);

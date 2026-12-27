@@ -1,4 +1,4 @@
-export type AppMode = "calendar" | "tasks";
+export type AppMode = "calendar" | "tasks" | "settings" | "search";
 export type CalendarViewMode =
   | "timeGridDay"
   | "timeGrid3Day"

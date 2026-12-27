@@ -71,14 +71,16 @@ export function TopBar({
       }}
     >
       <div className="topbar-left" data-tauri-drag-region={inDesktop ? "" : undefined}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon mobile-only-btn"
-          onClick={onToggleMobileNav}
-          aria-label={mode === "calendar" ? "Open calendars" : "Open lists and projects"}
-        >
-          <Menu size={19} />
-        </button>
+        {(mode === "calendar" || mode === "tasks") && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon mobile-only-btn"
+            onClick={onToggleMobileNav}
+            aria-label={mode === "calendar" ? "Open calendars" : "Open lists and projects"}
+          >
+            <Menu size={19} />
+          </button>
+        )}
         {mode === "calendar" && (
           <button
             type="button"
@@ -119,9 +121,17 @@ export function TopBar({
               {title}
             </h1>
           </>
-        ) : (
+        ) : mode === "tasks" ? (
           <h1 className="current-range-title" style={{ margin: 0 }}>
             Tasks
+          </h1>
+        ) : mode === "search" ? (
+          <h1 className="current-range-title" style={{ margin: 0 }}>
+            Search
+          </h1>
+        ) : (
+          <h1 className="current-range-title" style={{ margin: 0 }}>
+            Settings
           </h1>
         )}
       </div>

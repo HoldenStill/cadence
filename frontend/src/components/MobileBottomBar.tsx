@@ -24,7 +24,9 @@ export function MobileBottomBar({
   onOpenSettings,
   onAdd,
 }: MobileBottomBarProps) {
-  const overlayOpen = searchOpen || settingsOpen;
+  const isSearch = searchOpen || mode === "search";
+  const isSettings = settingsOpen || mode === "settings";
+  const overlayOpen = isSearch || isSettings;
 
   return (
     <>
@@ -73,26 +75,26 @@ export function MobileBottomBar({
 
         <button
           type="button"
-          className={`mobile-tab-btn ${searchOpen ? "active" : ""}`}
+          className={`mobile-tab-btn ${isSearch ? "active" : ""}`}
           onClick={onOpenSearch}
           aria-label="Search"
-          aria-pressed={searchOpen}
+          aria-current={isSearch ? "page" : undefined}
         >
           <span className="mobile-tab-icon-wrap">
-            <Search size={21} strokeWidth={searchOpen ? 2.25 : 1.8} />
+            <Search size={21} strokeWidth={isSearch ? 2.25 : 1.8} />
           </span>
           <span>Search</span>
         </button>
 
         <button
           type="button"
-          className={`mobile-tab-btn ${settingsOpen ? "active" : ""}`}
+          className={`mobile-tab-btn ${isSettings ? "active" : ""}`}
           onClick={onOpenSettings}
           aria-label="Settings"
-          aria-pressed={settingsOpen}
+          aria-current={isSettings ? "page" : undefined}
         >
           <span className="mobile-tab-icon-wrap">
-            <Settings size={21} strokeWidth={settingsOpen ? 2.25 : 1.8} />
+            <Settings size={21} strokeWidth={isSettings ? 2.25 : 1.8} />
           </span>
           <span>Settings</span>
         </button>
