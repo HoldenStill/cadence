@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock,
   FolderKanban,
+  GripVertical,
   Inbox,
   Kanban,
   List,
@@ -85,7 +86,7 @@ function getTodayStr(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function TasksView({
+export const TasksView = memo(function TasksView({
   tasks,
   projects,
   labels,
@@ -143,6 +144,41 @@ export function TasksView({
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
   const [dragOverBucketId, setDragOverBucketId] = useState<number | null>(null);
+  const [collapsedBuckets, setCollapsedBuckets] = useState<Set<number>>(() => new Set());
+  const [isMobile, setIsMobile] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth <= 768,
+  );
+  const [touchDrag, setTouchDrag] = useState<{
+    task: TaskItem;
+    x: number;
+    y: number;
+    width: number;
+  } | null>(null);
+  const kanbanBoardRef = useRef<HTMLDivElement>(null);
+  const touchDragStateRef = useRef<{
+    task: TaskItem;
+    pointerId: number;
+    y: number;
+    targetBucketId: number | null;
+    rafId: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (touchDragStateRef.current?.rafId != null) {
+        cancelAnimationFrame(touchDragStateRef.current.rafId);
+      }
+    };
+  }, []);
 
   const today = useMemo(() => getTodayStr(), []);
   const inboxProject = projects.find((p) => p.title.toLowerCase() === "inbox") || projects[0];
@@ -433,16 +469,12 @@ export function TasksView({
     notify("Column added");
   }
 
-  async function handleDropOnBucket(bucket: BucketItem) {
-    setDragOverBucketId(null);
-    if (!draggedTaskId) return;
-    const taskId = draggedTaskId;
+  async function moveTaskToBucket(taskId: number, bucket: BucketItem) {
     const task = tasks.find((t) => t.id === taskId);
-    setDraggedTaskId(null);
-    onTaskDragChange?.(null);
-
     const prevMap = kanbanMap;
     const prevBucketId = taskBucketLookup.get(taskId) || task?.bucket_id || 0;
+    if (prevBucketId === bucket.id) return;
+
     setKanbanMap((prev) => {
       const next: Record<string, number[]> = {};
       for (const [k, ids] of Object.entries(prev)) {
@@ -476,6 +508,96 @@ export function TasksView({
       },
       `Moved to ${bucket.title}`,
     );
+  }
+
+  async function handleDropOnBucket(bucket: BucketItem) {
+    setDragOverBucketId(null);
+    if (!draggedTaskId) return;
+    const taskId = draggedTaskId;
+    setDraggedTaskId(null);
+    onTaskDragChange?.(null);
+    await moveTaskToBucket(taskId, bucket);
+  }
+
+  function startTouchDragLoop() {
+    const tick = () => {
+      const st = touchDragStateRef.current;
+      const board = kanbanBoardRef.current;
+      if (!st || !board) return;
+      const rect = board.getBoundingClientRect();
+      const topZone = rect.top + 72;
+      const bottomZone = rect.bottom - 96;
+      if (st.y < topZone) {
+        const intensity = Math.min(1, (topZone - st.y) / 72);
+        board.scrollTop -= Math.max(2, intensity * 13);
+      } else if (st.y > bottomZone) {
+        const intensity = Math.min(1, (st.y - bottomZone) / 96);
+        board.scrollTop += Math.max(2, intensity * 13);
+      }
+      st.rafId = requestAnimationFrame(tick);
+    };
+    if (touchDragStateRef.current && touchDragStateRef.current.rafId == null) {
+      touchDragStateRef.current.rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function updateTouchDropTarget(clientX: number, clientY: number) {
+    const els = document.elementsFromPoint(clientX, clientY);
+    const colEl = els.find((el) => el instanceof HTMLElement && el.dataset.bucketId) as
+      | HTMLElement
+      | undefined;
+    const nextId = colEl ? Number(colEl.dataset.bucketId) : null;
+    if (touchDragStateRef.current) {
+      touchDragStateRef.current.targetBucketId = nextId;
+    }
+    setDragOverBucketId(nextId);
+  }
+
+  function handleTouchDragStart(e: React.PointerEvent<HTMLButtonElement>, task: TaskItem) {
+    if (!isMobile) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const card = e.currentTarget.closest(".kanban-card") as HTMLElement | null;
+    const width = card?.offsetWidth || 300;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore pointer capture issues
+    }
+    touchDragStateRef.current = {
+      task,
+      pointerId: e.pointerId,
+      y: e.clientY,
+      targetBucketId: null,
+      rafId: null,
+    };
+    setTouchDrag({ task, x: e.clientX, y: e.clientY, width });
+    updateTouchDropTarget(e.clientX, e.clientY);
+    startTouchDragLoop();
+  }
+
+  function handleTouchDragMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const st = touchDragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    st.y = e.clientY;
+    setTouchDrag((cur) => (cur ? { ...cur, x: e.clientX, y: e.clientY } : null));
+    updateTouchDropTarget(e.clientX, e.clientY);
+  }
+
+  function handleTouchDragEnd(e: React.PointerEvent<HTMLButtonElement>) {
+    const st = touchDragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    if (st.rafId != null) cancelAnimationFrame(st.rafId);
+    const targetId = st.targetBucketId;
+    const taskId = st.task.id;
+    touchDragStateRef.current = null;
+    setTouchDrag(null);
+    setDragOverBucketId(null);
+    if (targetId != null) {
+      const targetBucket = buckets.find((b) => b.id === targetId);
+      if (targetBucket) void moveTaskToBucket(taskId, targetBucket);
+    }
   }
 
   async function handleDropOnProject(project: ProjectInfo) {
@@ -864,16 +986,18 @@ export function TasksView({
 
         {layout === "kanban" ? (
           activeProjectId ? (
-            <div className="kanban-board">
+            <div ref={kanbanBoardRef} className={`kanban-board ${isMobile ? "is-vertical" : ""}`}>
               {buckets.map((bucket, idx) => {
                 const colTasks = filteredTasks.filter((t) => {
                   const mappedBucket = taskBucketLookup.get(t.id) || t.bucket_id;
                   return mappedBucket ? mappedBucket === bucket.id : idx === 0;
                 });
+                const isBucketCollapsed = isMobile && collapsedBuckets.has(bucket.id);
                 return (
                   <div
                     key={bucket.id}
-                    className={`kanban-col ${dragOverBucketId === bucket.id ? "drop-target-col" : ""}`}
+                    data-bucket-id={bucket.id}
+                    className={`kanban-col ${dragOverBucketId === bucket.id ? "drop-target-col" : ""} ${isBucketCollapsed ? "is-collapsed" : ""}`}
                     onDragOver={(e) => {
                       e.preventDefault();
                       if (dragOverBucketId !== bucket.id) setDragOverBucketId(bucket.id);
@@ -886,10 +1010,30 @@ export function TasksView({
                       void handleDropOnBucket(bucket);
                     }}
                   >
-                    <div className="kanban-col-header">
-                      <span>{bucket.title}</span>
+                    <div
+                      className="kanban-col-header"
+                      onClick={() => {
+                        if (!isMobile) return;
+                        setCollapsedBuckets((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(bucket.id)) next.delete(bucket.id);
+                          else next.add(bucket.id);
+                          return next;
+                        });
+                      }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        {isMobile &&
+                          (isBucketCollapsed ? (
+                            <ChevronRight size={15} />
+                          ) : (
+                            <ChevronDown size={15} />
+                          ))}
+                        <span>{bucket.title}</span>
+                      </span>
                       <span className="nav-count tabular">{colTasks.length}</span>
                     </div>
+                    {!isBucketCollapsed && (
                     <div className="kanban-col-body">
                       {colTasks.map((task) => {
                         const cardStyle = task.hex_color
@@ -902,10 +1046,11 @@ export function TasksView({
                         return (
                           <div
                             key={task.id}
-                            className="kanban-card"
+                            className={`kanban-card ${touchDrag?.task.id === task.id ? "is-touch-dragging" : ""}`}
                             style={cardStyle}
-                            draggable
+                            draggable={!isMobile}
                             onDragStart={(e) => {
+                              if (isMobile) return;
                               e.dataTransfer.setData("text/plain", String(task.id));
                               e.dataTransfer.effectAllowed = "move";
                               setDraggedTaskId(task.id);
@@ -924,6 +1069,20 @@ export function TasksView({
                             }}
                           >
                             <div style={{ display: "flex", alignItems: "flex-start", gap: 7 }}>
+                              {isMobile && (
+                                <button
+                                  type="button"
+                                  className="kanban-drag-handle"
+                                  aria-label={`Drag ${task.title} to another column`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onPointerDown={(e) => handleTouchDragStart(e, task)}
+                                  onPointerMove={handleTouchDragMove}
+                                  onPointerUp={handleTouchDragEnd}
+                                  onPointerCancel={handleTouchDragEnd}
+                                >
+                                  <GripVertical size={15} />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className={`task-check ${task.done ? "checked" : ""}`}
@@ -975,11 +1134,34 @@ export function TasksView({
                                   {lbl.title}
                                 </span>
                               ))}
+                              {isMobile && buckets.length > 1 && (
+                                <select
+                                  className="kanban-move-select"
+                                  aria-label={`Move ${task.title} to column`}
+                                  value={String(bucket.id)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    const nextB = buckets.find((b) => b.id === Number(e.target.value));
+                                    if (nextB) void moveTaskToBucket(task.id, nextB);
+                                  }}
+                                >
+                                  {buckets.map((b) => (
+                                    <option key={b.id} value={String(b.id)}>
+                                      Move → {b.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                             </div>
                           </div>
                         );
                       })}
+                      {colTasks.length === 0 && isMobile && (
+                        <div className="kanban-empty-col">Drop task here</div>
+                      )}
                     </div>
+                    )}
                   </div>
                 );
               })}
@@ -992,6 +1174,17 @@ export function TasksView({
                   onChange={(e) => setNewBucketTitle(e.target.value)}
                 />
               </form>
+              {touchDrag && (
+                <div
+                  className="kanban-ghost-card"
+                  style={{
+                    width: touchDrag.width,
+                    transform: `translate3d(${touchDrag.x - touchDrag.width / 2}px, ${touchDrag.y - 28}px, 0)`,
+                  }}
+                >
+                  {touchDrag.task.title}
+                </div>
+              )}
             </div>
           ) : (
             <div className="empty-state">
@@ -1217,4 +1410,4 @@ export function TasksView({
       </main>
     </div>
   );
-}
+});
