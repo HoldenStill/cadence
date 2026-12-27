@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Share2,
   Trash2,
-  X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { isTauriRuntime } from "../desktop/bridge";
@@ -53,7 +52,7 @@ const COMMON_TIMEZONES = [
 
 const SHORTCUTS: [string, string][] = [
   ["1 / 2", "Switch between Calendar and Tasks"],
-  ["D / W / M", "Day / Week / Month calendar view"],
+  ["D / 3 / W / M / A", "Day / 3-Day / Week / Month / Agenda view"],
   ["T", "Jump to Today"],
   ["[ / ]", "Previous / Next period"],
   ["N", "New event"],
@@ -103,67 +102,44 @@ export function SettingsModal({
   }
 
   return (
-    <motion.div
-      className="modal-backdrop"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-      onClick={onClose}
-    >
-      <motion.div
-        className="modal settings-modal"
-        initial={{ opacity: 0, scale: 0.96, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: 6 }}
-        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-label="Settings"
-      >
-        <div className="modal-header">
-          <span>Settings</span>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="settings-layout">
-          <nav className="settings-sidebar" role="tablist" aria-label="Settings sections">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                className={`settings-nav-item ${tab === t.id ? "active" : ""}`}
-                onClick={() => setTab(t.id)}
-              >
-                {tab === t.id && (
-                  <motion.span
-                    layoutId="settings-nav-pill"
-                    className="settings-nav-pill"
-                    transition={{ type: "spring", stiffness: 520, damping: 38 }}
-                  />
-                )}
-                <span className="settings-nav-content">
-                  {t.icon}
-                  <span>{t.label}</span>
-                </span>
-              </button>
-            ))}
-          </nav>
-
-          <div className="modal-body settings-content">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={tab}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -3 }}
-              transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+    <section className="settings-workspace" aria-label="Settings">
+      <div className="settings-layout settings-workspace-layout">
+        <nav className="settings-sidebar settings-workspace-sidebar" role="tablist" aria-label="Settings sections">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`settings-nav-item ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
             >
+              {tab === t.id && (
+                <motion.span
+                  layoutId="settings-nav-pill"
+                  className="settings-nav-pill"
+                  transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                />
+              )}
+              <span className="settings-nav-content">
+                {t.icon}
+                <span>{t.label}</span>
+              </span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="settings-workspace-main">
+          <div className="settings-content settings-workspace-content">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={tab}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                className="settings-pane-inner"
+              >
           {tab === "appearance" && (
             <>
               <div className="field-row">
@@ -468,20 +444,20 @@ export function SettingsModal({
               ))}
             </div>
           )}
-            </motion.div>
-          </AnimatePresence>
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          <div className="settings-workspace-footer">
+            <button type="button" className="btn btn-danger" onClick={onLogout}>
+              Sign out
+            </button>
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Done
+            </button>
           </div>
         </div>
-
-        <div className="modal-footer" style={{ justifyContent: "space-between" }}>
-          <button type="button" className="btn btn-danger" onClick={onLogout}>
-            Sign out
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </section>
   );
 }

@@ -1,4 +1,4 @@
-import { CalendarDays, CheckSquare, RefreshCw } from "lucide-react";
+import { CalendarDays, CheckSquare, RefreshCw, Settings } from "lucide-react";
 import { motion } from "motion/react";
 import type { AppMode } from "../types";
 
@@ -66,6 +66,26 @@ export function AppRail({
             )}
           </span>
           <span className="rail-label">Tasks</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className={`rail-btn ${mode === "settings" ? "active" : ""}`}
+        onClick={() => onChangeMode("settings")}
+        aria-label="Settings workspace"
+        title="Settings"
+      >
+        {mode === "settings" && (
+          <motion.span
+            layoutId="rail-active-bg"
+            className="rail-active-pill"
+            transition={{ type: "spring", stiffness: 460, damping: 34 }}
+          />
+        )}
+        <span className="rail-content">
+          <Settings size={18} />
+          <span className="rail-label">Prefs</span>
         </span>
       </button>
 

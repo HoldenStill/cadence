@@ -168,7 +168,6 @@ export function App() {
 
   const [drawer, setDrawer] = useState<DrawerSelection | null>(null);
   const [showCommand, setShowCommand] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const [showShares, setShowShares] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddKind, setQuickAddKind] = useState<QuickAddKind>("task");
@@ -430,7 +429,7 @@ export function App() {
     }).then((u) => unsubs.push(u));
     void listenDesktop("tray:open-settings", () => {
       setSettingsInitialTab("desktop");
-      setShowSettings(true);
+      setMode("settings");
     }).then((u) => unsubs.push(u));
     return () => {
       for (const u of unsubs) u();
@@ -529,7 +528,7 @@ export function App() {
         setContextMenu(null);
         setMobileNavOpen(false);
         setShowCommand(false);
-        setShowSettings(false);
+        setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : cur));
         setShowShares(false);
         setPendingScope(null);
         setPendingDelete(null);
@@ -1113,7 +1112,7 @@ export function App() {
         syncStatus={isTauriRuntime() ? syncStatus : null}
         onOpenSyncSettings={() => {
           setSettingsInitialTab("desktop");
-          setShowSettings(true);
+          setMode("settings");
         }}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
@@ -1126,7 +1125,9 @@ export function App() {
         onToggleTheme={() =>
           void updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" })
         }
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() =>
+          setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : "settings"))
+        }
       />
 
       {mode === "calendar" && (
@@ -1335,6 +1336,45 @@ export function App() {
           />
         </div>
 
+        {mode === "settings" && (
+          <div className="workspace-stage is-active">
+            <SettingsModal
+              key={`settings-view-${settingsInitialTab}`}
+              settings={settings}
+              calendars={calendars}
+              projects={projects}
+              initialTab={settingsInitialTab}
+              notify={notify}
+              onProfileSwitched={() => {
+                void refreshBootstrap();
+                void refreshTasks();
+                void refreshEvents();
+              }}
+              onUpdate={(u) => void updateSettings(u)}
+              onSyncNow={handleManualSync}
+              onClearCache={() => {
+                clearSnapshot();
+                if (isTauriRuntime()) void desktop.cacheClear();
+                notify("Local cache cleared");
+              }}
+              onOpenShares={() => {
+                setShowShares(true);
+              }}
+              onLogout={() => {
+                void api.logout().then(() => {
+                  clearSnapshot();
+                  setMode("calendar");
+                  setAuthenticated(false);
+                });
+              }}
+              onClose={() => {
+                setMode(lastWorkspaceModeRef.current);
+                setSettingsInitialTab("appearance");
+              }}
+            />
+          </div>
+        )}
+
         {mode === "search" && (
           <div className="workspace-stage is-active">
             <CommandPalette
@@ -1344,13 +1384,9 @@ export function App() {
               onClose={() => setMode(lastWorkspaceModeRef.current)}
               onAction={(action) => {
                 if (action.type === "mode" && action.mode) {
-                  if (action.mode === "settings") {
-                    setShowSettings(true);
-                  } else {
-                    setMode(action.mode);
-                    if (action.mode === "calendar" || action.mode === "tasks") {
-                      setMobileTab(action.mode);
-                    }
+                  setMode(action.mode);
+                  if (action.mode === "calendar" || action.mode === "tasks") {
+                    setMobileTab(action.mode);
                   }
                 } else if (action.type === "new-event") {
                   setMode("calendar");
@@ -1769,13 +1805,9 @@ export function App() {
           onClose={() => setShowCommand(false)}
           onAction={(action) => {
             if (action.type === "mode" && action.mode) {
-              if (action.mode === "settings") {
-                setShowSettings(true);
-              } else {
-                setMode(action.mode);
-                if (action.mode === "calendar" || action.mode === "tasks") {
-                  setMobileTab(action.mode);
-                }
+              setMode(action.mode);
+              if (action.mode === "calendar" || action.mode === "tasks") {
+                setMobileTab(action.mode);
               }
             } else if (action.type === "new-event") openNewEventNow();
             else if (action.type === "today") calendarRef.current?.getApi().today();
@@ -1790,46 +1822,6 @@ export function App() {
           }}
         />
       )}
-
-      <AnimatePresence>
-        {showSettings && (
-          <SettingsModal
-            key="settings-modal"
-            settings={settings}
-            calendars={calendars}
-            projects={projects}
-            initialTab={settingsInitialTab}
-            notify={notify}
-            onProfileSwitched={() => {
-              void refreshBootstrap();
-              void refreshTasks();
-              void refreshEvents();
-            }}
-            onUpdate={(u) => void updateSettings(u)}
-            onSyncNow={handleManualSync}
-            onClearCache={() => {
-              clearSnapshot();
-              if (isTauriRuntime()) void desktop.cacheClear();
-              notify("Local cache cleared");
-            }}
-            onOpenShares={() => {
-              setShowSettings(false);
-              setShowShares(true);
-            }}
-            onLogout={() => {
-              void api.logout().then(() => {
-                clearSnapshot();
-                setShowSettings(false);
-                setAuthenticated(false);
-              });
-            }}
-            onClose={() => {
-              setShowSettings(false);
-              setSettingsInitialTab("appearance");
-            }}
-          />
-        )}
-      </AnimatePresence>
 
       {showShares && (
         <ShareFeedsModal
@@ -1923,18 +1915,16 @@ export function App() {
         mode={mode}
         openTaskCount={openTaskCount}
         searchOpen={showCommand}
-        settingsOpen={showSettings}
+        settingsOpen={mode === "settings"}
         hideFab={Boolean(drawer || quickAddOpen || mobileNavOpen || showShares || pendingScope || pendingDelete)}
         onSelectMode={(next) => {
           setShowCommand(false);
-          setShowSettings(false);
           setMobileNavOpen(false);
           setMode(next);
           if (next === "calendar" || next === "tasks") setMobileTab(next);
         }}
         onOpenSearch={() => {
           setMobileNavOpen(false);
-          setShowSettings(false);
           setShowCommand(false);
           if (typeof window !== "undefined" && window.innerWidth <= 768) {
             setMode((cur) => (cur === "search" ? lastWorkspaceModeRef.current : "search"));
@@ -1945,7 +1935,7 @@ export function App() {
         onOpenSettings={() => {
           setMobileNavOpen(false);
           setShowCommand(false);
-          setShowSettings((v) => !v);
+          setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : "settings"));
         }}
         onAdd={() => {
           setMobileNavOpen(false);
