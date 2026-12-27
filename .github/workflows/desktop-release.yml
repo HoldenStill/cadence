@@ -147,7 +147,7 @@ jobs:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri
+          workspaces: .
       - name: Install Linux dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |

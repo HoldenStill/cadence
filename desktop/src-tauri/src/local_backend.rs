@@ -1,4 +1,4 @@
-use crate::profiles::get_or_create_local_secret;
+use cadence_core::profiles::get_or_create_local_secret;
 use crate::settings::DesktopSettings;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};

@@ -8,7 +8,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+static USER_AGENT: OnceLock<String> = OnceLock::new();
+
+pub fn set_user_agent(ua: impl Into<String>) {
+    let _ = USER_AGENT.set(ua.into());
+}
+
+fn user_agent() -> &'static str {
+    USER_AGENT
+        .get()
+        .map(String::as_str)
+        .unwrap_or(concat!("CadenceDesktop/", env!("CARGO_PKG_VERSION")))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionTestResult {
@@ -34,7 +48,7 @@ pub fn build_client(allow_self_signed_tls: bool) -> Result<Client, String> {
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
         .danger_accept_invalid_certs(allow_self_signed_tls)
-        .user_agent("CadenceDesktop/0.1.0")
+        .user_agent(user_agent())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
 }

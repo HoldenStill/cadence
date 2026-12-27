@@ -384,18 +384,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadence-desktop"
-version = "0.1.2"
+name = "cadence-core"
+version = "0.1.7"
 dependencies = [
+ "chrono",
+ "keyring",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
+ "zip 2.6.1",
+]
+
+[[package]]
+name = "cadence-desktop"
+version = "0.1.7"
+dependencies = [
+ "cadence-core",
  "chrono",
  "flate2",
  "futures-util",
  "hex",
- "keyring",
  "libc",
- "rand 0.8.8",
  "reqwest 0.12.28",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -409,10 +423,26 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
- "url",
  "uuid",
  "windows-sys 0.59.0",
  "zip 2.6.1",
+]
+
+[[package]]
+name = "cadence-ios"
+version = "0.1.0"
+dependencies = [
+ "cadence-core",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-cadence-ios-native",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -4187,6 +4217,16 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-cadence-ios-native"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

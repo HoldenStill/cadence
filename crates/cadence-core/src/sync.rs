@@ -150,14 +150,16 @@ pub async fn replay_outbox(profile: &ServerProfile, db: &ProfileDb) -> ReplayOut
         }
 
         if resp.ok {
-            // Capture real server IDs for future dependent operations
-            if let (Some(temp_id), Some(entity_type)) =
-                (next_item.entity_temp_id.as_deref(), next_item.entity_type.as_deref())
-            {
+            if let (Some(temp_id), Some(entity_type)) = (
+                next_item.entity_temp_id.as_deref(),
+                next_item.entity_type.as_deref(),
+            ) {
                 let real_id_opt = match entity_type {
-                    "task" | "project" | "label" | "bucket" | "share" => {
-                        resp.body.get("id").and_then(|v| v.as_i64()).map(|n| n.to_string())
-                    }
+                    "task" | "project" | "label" | "bucket" | "share" => resp
+                        .body
+                        .get("id")
+                        .and_then(|v| v.as_i64())
+                        .map(|n| n.to_string()),
                     "event" => resp
                         .body
                         .get("uid")
@@ -180,7 +182,8 @@ pub async fn replay_outbox(profile: &ServerProfile, db: &ProfileDb) -> ReplayOut
                 if let Some(real_id) = real_id_opt {
                     let _ = db.record_temp_id(temp_id, &real_id, entity_type);
                     if entity_type == "task" {
-                        if let (Ok(tid), Ok(rid)) = (temp_id.parse::<i64>(), real_id.parse::<i64>()) {
+                        if let (Ok(tid), Ok(rid)) = (temp_id.parse::<i64>(), real_id.parse::<i64>())
+                        {
                             let _ = db.delete_task(tid);
                             let _ = db.upsert_task(rid, &resp.body, false);
                         }
@@ -300,7 +303,6 @@ pub async fn import_bundle(
         tasks: 0,
     };
 
-    // 1. Calendars
     for cal in &bundle.calendars {
         let old_id = cal.get("id").and_then(|v| v.as_str()).unwrap_or_default();
         let name = cal.get("name").and_then(|v| v.as_str()).unwrap_or("Imported");
@@ -323,7 +325,6 @@ pub async fn import_bundle(
         }
     }
 
-    // 2. Projects
     for proj in &bundle.projects {
         let old_id = proj.get("id").and_then(|v| v.as_i64()).unwrap_or_default();
         let title = proj.get("title").and_then(|v| v.as_str()).unwrap_or("Imported");
@@ -346,7 +347,6 @@ pub async fn import_bundle(
         }
     }
 
-    // 3. Labels
     for lbl in &bundle.labels {
         let old_id = lbl.get("id").and_then(|v| v.as_i64()).unwrap_or_default();
         let title = lbl.get("title").and_then(|v| v.as_str()).unwrap_or("label");
@@ -369,7 +369,6 @@ pub async fn import_bundle(
         }
     }
 
-    // 4. Tasks (parent tasks first)
     let mut top_tasks: Vec<&Value> = Vec::new();
     let mut sub_tasks: Vec<&Value> = Vec::new();
     for t in &bundle.tasks {
@@ -447,7 +446,6 @@ pub async fn import_bundle(
         }
     }
 
-    // 5. Events (dedup by uid so recurring expanded occurrences import once)
     let mut seen_uids = std::collections::HashSet::new();
     for ev in &bundle.events {
         let uid = ev.get("uid").and_then(|v| v.as_str()).unwrap_or_default();

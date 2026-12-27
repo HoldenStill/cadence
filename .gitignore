@@ -26,13 +26,18 @@ __pycache__/
 # Node / Frontend
 node_modules/
 frontend/dist/
+frontend/dist-ios/
 frontend/.vite/
 *.tsbuildinfo
 
-# Desktop (Tauri v2)
+# Rust / Desktop & iOS (Tauri v2)
+target/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/src-tauri/local-backend/
+ios/src-tauri/target/
+ios/src-tauri/gen/
+**/.tauri/
 dist-packs/
 build/
 

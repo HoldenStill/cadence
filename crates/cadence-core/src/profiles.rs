@@ -3,9 +3,28 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
 
-const KEYRING_SERVICE: &str = "com.cadence.desktop";
+const DEFAULT_KEYRING_SERVICE: &str = "com.cadence.desktop";
+
+static KEYRING_SERVICE: OnceLock<String> = OnceLock::new();
+static FALLBACK_SECRETS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+pub fn set_keyring_service(service: impl Into<String>) {
+    let _ = KEYRING_SERVICE.set(service.into());
+}
+
+fn keyring_service() -> &'static str {
+    KEYRING_SERVICE
+        .get()
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_KEYRING_SERVICE)
+}
+
+fn memory_fallback() -> &'static Mutex<HashMap<String, String>> {
+    FALLBACK_SECRETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -96,20 +115,49 @@ pub fn new_profile_id() -> String {
 }
 
 fn secret_get(account: &str) -> Option<String> {
-    let entry = Entry::new(KEYRING_SERVICE, account).ok()?;
-    entry.get_password().ok()
+    if let Ok(entry) = Entry::new(keyring_service(), account) {
+        if let Ok(val) = entry.get_password() {
+            return Some(val);
+        }
+    }
+    memory_fallback().lock().ok()?.get(account).cloned()
 }
 
 fn secret_set(account: &str, value: &str) -> Result<(), String> {
-    let entry = Entry::new(KEYRING_SERVICE, account).map_err(|e| format!("Keyring error: {e}"))?;
-    entry
-        .set_password(value)
-        .map_err(|e| format!("Failed to save secret in OS keychain: {e}"))
+    match Entry::new(keyring_service(), account) {
+        Ok(entry) => match entry.set_password(value) {
+            Ok(()) => {
+                if let Ok(mut mem) = memory_fallback().lock() {
+                    mem.remove(account);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                // On iOS simulators or unusual sideload contexts lacking keychain access group
+                // (-34018), retain the secret in RAM for the current session without writing plaintext to disk.
+                eprintln!("[cadence-core] Keychain write failed for '{account}': {e}");
+                if let Ok(mut mem) = memory_fallback().lock() {
+                    mem.insert(account.to_string(), value.to_string());
+                }
+                Ok(())
+            }
+        },
+        Err(e) => {
+            eprintln!("[cadence-core] Keyring init failed for '{account}': {e}");
+            if let Ok(mut mem) = memory_fallback().lock() {
+                mem.insert(account.to_string(), value.to_string());
+            }
+            Ok(())
+        }
+    }
 }
 
 fn secret_delete(account: &str) {
-    if let Ok(entry) = Entry::new(KEYRING_SERVICE, account) {
+    if let Ok(entry) = Entry::new(keyring_service(), account) {
         let _ = entry.delete_credential();
+    }
+    if let Ok(mut mem) = memory_fallback().lock() {
+        mem.remove(account);
     }
 }
 
@@ -161,10 +209,18 @@ pub fn get_or_create_local_secret(name: &str) -> Result<String, String> {
     use rand::RngCore;
     let mut bytes = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let generated = hex::encode(bytes);
-    // Best-effort keychain save; still return generated secret even if headless Linux lacks keyring
+    let generated = hex_encode(&bytes);
     let _ = secret_set(&account, &generated);
     Ok(generated)
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 #[cfg(test)]
