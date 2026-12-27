@@ -71,6 +71,7 @@ class CalDAVClient:
         self._lock = threading.Lock()
         self._http_client: httpx.Client | None = None
         self._async_client: httpx.AsyncClient | None = None
+        self._dav_client_cached: caldav.DAVClient | None = None
         self._calendars_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._events_mem_cache: dict[str, tuple[str, dict[str, str]]] = {}
         self._summaries_mem_cache: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {}
@@ -101,6 +102,12 @@ class CalDAVClient:
             if self._http_client is not None and not self._http_client.is_closed:
                 self._http_client.close()
                 self._http_client = None
+            if self._dav_client_cached is not None:
+                try:
+                    self._dav_client_cached.close()
+                except Exception:
+                    pass
+                self._dav_client_cached = None
 
     def _invalidate_calendars_cache(self, cal_url: str | None = None) -> None:
         with self._lock:
@@ -113,12 +120,15 @@ class CalDAVClient:
                 self._summaries_mem_cache.clear()
 
     def _dav_client(self) -> caldav.DAVClient:
-        return caldav.DAVClient(
-            url=self.base_url,
-            username=self.username,
-            password=self.password,
-            timeout=15,
-        )
+        with self._lock:
+            if self._dav_client_cached is None:
+                self._dav_client_cached = caldav.DAVClient(
+                    url=self.base_url,
+                    username=self.username,
+                    password=self.password,
+                    timeout=15,
+                )
+            return self._dav_client_cached
 
     def _calendar_id_from_url(self, url: str) -> str:
         path = urlparse(url).path.strip("/")

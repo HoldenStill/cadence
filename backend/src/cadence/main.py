@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -16,6 +17,16 @@ from cadence.routers import auth, calendars, events, links, shares, tasks
 from cadence.routers import settings as settings_router
 from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
+
+
+class CachedStaticFiles(StaticFiles):
+    """StaticFiles serving hashed Vite assets with long-lived immutable caching."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        return response
 
 
 def create_app() -> FastAPI:
@@ -80,6 +91,9 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
 
+    # Compress API JSON and text assets (~70% smaller mobile payloads)
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
     # Always enforce Bearer token on /mcp (ignores CADENCE_AUTH_BYPASS)
     app.add_middleware(MCPBearerAuthMiddleware, expected_token=cfg.cadence_mcp_token)
 
@@ -120,7 +134,7 @@ def create_app() -> FastAPI:
     if static_dir is not None:
         assets_dir = static_dir / "assets"
         if assets_dir.exists():
-            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+            app.mount("/assets", CachedStaticFiles(directory=str(assets_dir)), name="assets")
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa_fallback(full_path: str):
@@ -133,8 +147,14 @@ def create_app() -> FastAPI:
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
             candidate = (static_dir / full_path).resolve()
             if full_path and candidate.is_file() and static_dir.resolve() in candidate.parents:
-                return FileResponse(str(candidate))
-            return FileResponse(str(static_dir / "index.html"))
+                headers = {}
+                if full_path in ("sw.js", "index.html", "manifest.webmanifest"):
+                    headers["Cache-Control"] = "no-cache"
+                return FileResponse(str(candidate), headers=headers)
+            return FileResponse(
+                str(static_dir / "index.html"),
+                headers={"Cache-Control": "no-cache"},
+            )
 
     return app
 

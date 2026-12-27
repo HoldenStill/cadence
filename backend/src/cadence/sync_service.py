@@ -103,19 +103,31 @@ class SyncService:
         if not isinstance(range_end, datetime):
             range_end = datetime.combine(range_end, time.max, tzinfo=tz)
 
-        # Single PROPFIND Depth: 1 discovers all calendars + CTags once
-        all_cals = await self.caldav.list_calendars(force_refresh=run_orphan_cleanup)
+        # Throttle background orphan cleanup so rapid prev/next calendar navigation stays fast
+        should_prune = (
+            run_orphan_cleanup
+            and calendar_ids is None
+            and (time_mod.monotonic() - self._last_cleanup_ts > 300)
+        )
+
+        # Single PROPFIND Depth: 1 discovers all calendars + CTags (reusing 1.5s cache when fresh)
+        all_cals = await self.caldav.list_calendars(force_refresh=should_prune)
         allowed = set(calendar_ids) if calendar_ids is not None else None
         target_cals = (
             [c for c in all_cals if c["id"] in allowed] if allowed is not None else all_cals
         )
 
-        # Fetch cached/updated raw ICS maps once for both expansion and orphan check
+        # Fetch cached/updated raw ICS maps in parallel across calendars
+        cal_to_scan = all_cals if should_prune else target_cals
+        maps_list = await asyncio.gather(
+            *(
+                asyncio.to_thread(self.caldav._get_cached_events_map_sync, cal)
+                for cal in cal_to_scan
+            )
+        )
         all_uids: set[str] = set()
         events: list[dict[str, Any]] = []
-        cal_to_scan = all_cals if run_orphan_cleanup else target_cals
-        for cal in cal_to_scan:
-            events_map = await asyncio.to_thread(self.caldav._get_cached_events_map_sync, cal)
+        for cal, events_map in zip(cal_to_scan, maps_list, strict=True):
             all_uids.update(events_map.keys())
             if allowed is None or cal["id"] in allowed:
                 items = expand_calendar_events(
@@ -131,7 +143,7 @@ class SyncService:
         all_links = self.db.list_links()
         tasks_by_id: dict[int, dict[str, Any]] = {}
         tasks_loaded = False
-        if all_links or run_orphan_cleanup:
+        if all_links or should_prune:
             try:
                 all_tasks = await self.vikunja.list_tasks(include_done=True)
                 tasks_by_id = {t["id"]: t for t in all_tasks}
@@ -140,10 +152,7 @@ class SyncService:
                 pass
 
         # Prune orphans against the already-fetched sets (zero extra network calls!)
-        should_prune = run_orphan_cleanup or (
-            calendar_ids is None and time_mod.monotonic() - self._last_cleanup_ts > 300
-        )
-        if should_prune and all_cals and calendar_ids is None:
+        if should_prune and all_cals:
             self.db.prune_orphaned_events(all_uids)
             if tasks_loaded:
                 self.db.prune_orphaned_tasks(set(tasks_by_id.keys()))
