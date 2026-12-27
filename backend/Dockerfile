@@ -31,7 +31,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 COPY backend/src /app/backend/src
 
-RUN pip install --no-deps --no-build-isolation /app/backend && \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-deps /app/backend && \
     groupadd --system --gid 1001 cadence && \
     useradd --system --uid 1001 --gid cadence --home /app cadence && \
     mkdir -p /data && \
