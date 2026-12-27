@@ -77,46 +77,41 @@ jobs:
           ls -la ios/src-tauri/gen/apple
           find ios/src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" -o -name "*.xcworkspace"
 
-      - name: Build unsigned iOS archive (CODE_SIGNING_ALLOWED=NO)
+      - name: Build unsigned iOS app via Tauri CLI
+        working-directory: ios
         shell: bash
         run: |
-          cd ios/src-tauri/gen/apple
-          PROJ=$(find . -maxdepth 1 -name "*.xcodeproj" | head -n 1)
-          if [[ -z "$PROJ" ]]; then
-            echo "No generated .xcodeproj found" >&2
-            exit 1
+          npx tauri ios build --help
+          if npx tauri ios build --help | grep -q -- '--no-sign'; then
+            npx tauri ios build --ci --no-sign --target aarch64
+          else
+            npx tauri ios build --ci --target aarch64 -- -allowProvisioningUpdates CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
           fi
-          SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{flag=1; next} flag && NF{print $1; exit}')
-          CONFIG=$(xcodebuild -list -project "$PROJ" | awk '/Build Configurations:/{flag=1; next} flag && tolower($1)=="release"{print $1; exit}')
-          CONFIG="${CONFIG:-release}"
-          echo "Archiving project=$PROJ scheme=$SCHEME config=$CONFIG"
-          # Ensure no development team / signing is required on CI runners
-          xcodebuild archive \
-            -project "$PROJ" \
-            -scheme "$SCHEME" \
-            -configuration "$CONFIG" \
-            -destination "generic/platform=iOS" \
-            -archivePath build/Cadence.xcarchive \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0
 
       - name: Package unsigned .ipa
         shell: bash
         run: |
-          APP_PATH=$(find ios/src-tauri/gen/apple/build/Cadence.xcarchive/Products/Applications -maxdepth 1 -name "*.app" | head -n 1)
-          if [[ -z "$APP_PATH" ]]; then
-            echo "No .app bundle found inside Cadence.xcarchive" >&2
-            exit 1
-          fi
           rm -rf dist-ios
-          mkdir -p dist-ios/Payload
-          cp -R "$APP_PATH" dist-ios/Payload/
-          (cd dist-ios && zip -r -9 Cadence-unsigned.ipa Payload)
-          rm -rf dist-ios/Payload
+          mkdir -p dist-ios
+          echo "Searching generated iOS build artifacts:"
+          find ios/src-tauri/gen/apple/build -maxdepth 5 \( -name "*.ipa" -o -name "*.app" -o -name "*.xcarchive" \) 2>/dev/null || true
+
+          EXISTING_IPA=$(find ios/src-tauri/gen/apple/build -type f -name "*.ipa" | head -n 1 || true)
+          if [[ -n "$EXISTING_IPA" ]]; then
+            echo "Found existing IPA: $EXISTING_IPA"
+            cp "$EXISTING_IPA" dist-ios/Cadence-unsigned.ipa
+          else
+            APP_PATH=$(find ios/src-tauri/gen/apple/build -type d -name "*.app" ! -path "*Simulator*" ! -path "*iphonesimulator*" | head -n 1 || true)
+            if [[ -z "$APP_PATH" ]]; then
+              echo "No .ipa or device .app bundle found under ios/src-tauri/gen/apple/build" >&2
+              exit 1
+            fi
+            echo "Packaging unsigned .ipa from: $APP_PATH"
+            mkdir -p dist-ios/Payload
+            cp -R "$APP_PATH" dist-ios/Payload/
+            (cd dist-ios && zip -r -9 Cadence-unsigned.ipa Payload)
+            rm -rf dist-ios/Payload
+          fi
           ls -lh dist-ios/Cadence-unsigned.ipa
 
       - name: Generate AltStore & SideStore source JSON
