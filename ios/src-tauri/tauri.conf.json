@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cadence",
+  "version": "0.1.0",
+  "identifier": "com.cadence.ios",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../frontend run dev:ios",
+    "devUrl": "http://localhost:5174/ios.html",
+    "beforeBuildCommand": "npm --prefix ../frontend run build:ios",
+    "frontendDist": "../../frontend/dist-ios"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cadence",
+        "url": "ios.html",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "shortDescription": "Unified calendar, task manager, and planner for iOS",
+    "category": "Productivity",
+    "iOS": {
+      "minimumSystemVersion": "15.0",
+      "infoPlist": "./Info.plist",
+      "frameworks": [
+        "UIKit",
+        "WebKit",
+        "UserNotifications",
+        "Security"
+      ]
+    }
+  }
+}

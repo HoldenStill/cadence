@@ -1,0 +1,26 @@
+[package]
+name = "cadence-ios"
+version = "0.1.0"
+description = "Isolated iOS client for Cadence (sideloadable unsigned .ipa with native UIKit tab bar, edge-to-edge WKWebView, haptics, and offline SQLite cache)"
+authors = ["Cadence"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "cadence_ios_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cadence-core = { path = "../../crates/cadence-core" }
+tauri-plugin-cadence-ios-native = { path = "plugins/cadence-ios-native" }
+tauri = { version = "2", features = ["image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }

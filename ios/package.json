@@ -1,0 +1,15 @@
+{
+  "name": "cadence-ios",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "init": "tauri ios init --ci",
+    "dev": "tauri ios dev",
+    "build:unsigned": "tauri ios build --no-sign"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

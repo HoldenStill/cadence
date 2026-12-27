@@ -1,0 +1,13 @@
+[default]
+description = "Default permissions for Cadence native iOS UI plugin"
+permissions = [
+  "allow-configure-tab-bar",
+  "allow-set-tab-bar-selected",
+  "allow-set-tab-bar-visible",
+  "allow-set-tab-bar-badge",
+  "allow-set-appearance",
+  "allow-haptic",
+  "allow-request-notification-permission",
+  "allow-sync-notifications",
+  "allow-set-app-badge",
+]
