@@ -4,7 +4,7 @@ Usage:
     python scripts/release.py 0.1.8                  # bump all (Docker + Desktop + iOS), tag v0.1.8, push
     python scripts/release.py 0.1.8 --only docker    # tag docker-v0.1.8 (Docker image only)
     python scripts/release.py 0.1.8 --only desktop   # tag desktop-v0.1.8 (Desktop release only)
-    python scripts/release.py 0.1.1 --only ios       # bump ONLY ios/ manifests, tag ios-v0.1.1, push
+    python scripts/release.py 0.1.8 --only ios       # rebuild iOS .ipa and attach to unified v0.1.8 release (tag ios-v0.1.8)
     python scripts/release.py 0.1.8 --dry-run
 """
 
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
             "all": f"Docker (:latest + :{version}), Desktop v{version}, and iOS unsigned .ipa v{version}",
             "docker": f"Docker (:latest + :{version})",
             "desktop": f"Desktop v{version}",
-            "ios": f"iOS unsigned .ipa v{version} + AltStore/SideStore source JSON",
+            "ios": f"iOS unsigned .ipa v{version} (attached to unified release v{version}) + AltStore/SideStore source JSON",
         }
         print(f"\nDone! GitHub Actions will now build {labels[args.only]}.")
     else:

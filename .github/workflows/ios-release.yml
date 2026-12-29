@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "iOS version string (e.g. 0.1.0)"
+        description: "Version string matching the unified release (e.g. 0.1.7)"
         required: false
-        default: "0.1.0"
+        default: "0.1.7"
 
 permissions:
   contents: write
@@ -26,16 +26,19 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TRIGGER_TAG="$GITHUB_REF_NAME"
             RAW="${GITHUB_REF_NAME#ios-v}"
             VER="${RAW#v}"
-            TAG="$GITHUB_REF_NAME"
           else
-            VER="${{ github.event.inputs.version || '0.1.0' }}"
-            TAG="ios-v${VER}"
+            VER="${{ github.event.inputs.version || '0.1.7' }}"
+            TRIGGER_TAG="ios-v${VER}"
           fi
+          # Always attach iOS assets to the unified vX.Y.Z release so users only see one release page.
+          RELEASE_TAG="v${VER}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Building Cadence iOS v$VER (tag: $TAG)"
+          echo "trigger_tag=$TRIGGER_TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Building Cadence iOS v$VER (trigger: $TRIGGER_TAG, release: $RELEASE_TAG)"
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -138,26 +141,34 @@ jobs:
             dist-ios/Cadence-unsigned.ipa
             dist-ios/altstore-source.json
 
-      - name: Attach unsigned .ipa & source JSON to GitHub Release
+      - name: Attach unsigned .ipa & source JSON to unified GitHub Release
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
+          RELEASE_TAG="${{ steps.meta.outputs.tag }}"
+          TRIGGER_TAG="${{ steps.meta.outputs.trigger_tag }}"
           VER="${{ steps.meta.outputs.version }}"
-          DRAFT_FLAG=""
-          if [[ "$TAG" == v* ]]; then
-            DRAFT_FLAG="--draft"
+          if ! gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            if [[ "$TRIGGER_TAG" == v* ]]; then
+              # Full release: desktop-release.yml owns publishing and marking --latest.
+              gh release create "$RELEASE_TAG" \
+                --repo "${{ github.repository }}" \
+                --title "Cadence $RELEASE_TAG" \
+                --draft \
+                --notes "Unified Cadence release. Desktop installers (Windows, macOS, Linux) are primary; optional sideloadable iOS build (\`Cadence-unsigned.ipa\` + \`altstore-source.json\`) is also attached below."
+            else
+              # Standalone ios-v* rebuild for a version with no release yet: never hijack GitHub Latest from Desktop.
+              gh release create "$RELEASE_TAG" \
+                --repo "${{ github.repository }}" \
+                --title "Cadence $RELEASE_TAG (iOS pre-release)" \
+                --prerelease \
+                --latest=false \
+                --notes "Unsigned iOS build (\`Cadence-unsigned.ipa\`) for **SideStore** / **AltStore** (free Apple ID). Marked as pre-release so **Latest** remains on the latest Desktop release until \`v$VER\` / \`desktop-v$VER\` is published."
+            fi
           fi
-          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --repo "${{ github.repository }}" \
-              --title "Cadence iOS v$VER" \
-              $DRAFT_FLAG \
-              --notes "Unsigned iOS build (\`Cadence-unsigned.ipa\`) for sideloading via **SideStore** or **AltStore** with a free Apple ID. Includes \`altstore-source.json\` for one-tap source updates."
-          fi
-          gh release upload "$TAG" \
+          gh release upload "$RELEASE_TAG" \
             dist-ios/Cadence-unsigned.ipa \
             dist-ios/altstore-source.json \
             --clobber \
