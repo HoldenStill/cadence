@@ -505,7 +505,7 @@ export function IosSettingsView({
           </button>
         </div>
         <p className="ios-group-footnote">
-          Cadence iOS v0.1.0 (com.cadence.ios). Sideloaded with a free Apple ID: refresh every 7
+          Cadence iOS v0.1.7 (com.cadence.ios). Sideloaded with a free Apple ID: refresh every 7
           days via SideStore or AltStore.
         </p>
       </section>
