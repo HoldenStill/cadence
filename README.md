@@ -15,7 +15,7 @@
 Cadence ships an isolated, sideloadable unsigned `.ipa` (`com.cadence.ios`) with an edge-to-edge `WKWebView`, native UIKit `UITabBar` (SF Symbols, automatic frosted blur / Liquid Glass on iOS 26+), native haptics, offline SQLite cache, and pre-scheduled local reminders (capped at 60 slots to respect iOS limits without requiring paid APNs push).
 
 - **Add Source (SideStore or AltStore):** `https://raw.githubusercontent.com/HoldenStill/cadence/ios-feed/altstore-source.json`
-- **Or download manually:** Grab `Cadence-unsigned.ipa` from the unified `v*` [**GitHub Release**](https://github.com/holdenstill/cadence/releases/latest) alongside the desktop installers, and install with SideStore or AltStore.
+- **Or download manually:** Grab `Cadence-unsigned.ipa` from the latest `ios-v*` (or synced `v*`) [**GitHub Release**](https://github.com/holdenstill/cadence/releases) and install with SideStore or AltStore.
 - **Free Apple ID notes:** Uses **1 App ID** (no widgets/extensions in v1) and requires a 7-day refresh (wireless on-device via SideStore, or Wi-Fi via AltServer for AltStore). Allow **Local Network** permission if connecting to a LAN or Tailscale address.
 
 ### Quick Desktop Install (Linux)
@@ -205,21 +205,22 @@ npx tsc --noEmit && npm run lint && npm run build
 
 ## Releases & CI/CD
 
-All CI builds are **release-only** so routine pushes to `main` never trigger duplicate or unwanted builds. Desktop stays primary and owns GitHub's **`Latest`** release (`vX.Y.Z`); iOS assets attach to the **same** unified `vX.Y.Z` release so users don't see competing releases:
+All CI builds are **release-only** so routine pushes to `main` never trigger duplicate or unwanted builds. Each target can carry its own independent version number (`docker-v*`, `desktop-v*`, `ios-v*`), while **Desktop always stays GitHub's `Latest` release** (protecting `latest.json`, `scripts/install.sh`, and the README badge):
 
-| Command / Trigger | Docker (`ghcr.io/...`) | Desktop Installers & Packs | iOS Unsigned `.ipa` |
-| :--- | :--- | :--- | :--- |
-| Push to `main` | Skipped | Skipped | Skipped |
-| `python scripts/release.py X.Y.Z` (`vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Builds & publishes `vX.Y.Z` (**Latest**) | Attaches `.ipa` to `vX.Y.Z` + updates `ios-feed` |
-| `python scripts/release.py X.Y.Z --only docker` (`docker-vX.Y.Z` tag) | Builds `:latest` + `:X.Y.Z` | Skipped | Skipped |
-| `python scripts/release.py X.Y.Z --only desktop` (`desktop-vX.Y.Z` tag) | Skipped | Builds & publishes `vX.Y.Z` (**Latest**) | Skipped |
-| `python scripts/release.py X.Y.Z --only ios` (`ios-vX.Y.Z` tag) | Skipped | Skipped | Attaches `.ipa` to `vX.Y.Z` (never steals **Latest**) + updates `ios-feed` |
-| **Actions → Publish Cadence Docker Image → Run workflow** | Builds (optional `version` & `tag_latest`) | — | — |
-| **Actions → Release Cadence Desktop → Run workflow** | — | Toggle `build_desktop` / `build_backend_packs` | — |
-| **Actions → Release Cadence iOS (Unsigned IPA) → Run workflow** | — | — | Builds unsigned `.ipa` artifact |
+| Command / Trigger | Version Manifests Bumped | Docker (`ghcr.io/...`) | Desktop Installers & Packs | iOS Unsigned `.ipa` |
+| :--- | :--- | :--- | :--- | :--- |
+| Push to `main` | — | Skipped | Skipped | Skipped |
+| `python scripts/release.py X.Y.Z --only docker` (`docker-vX.Y.Z`) | `frontend/package.json` | Builds `:latest` + `:X.Y.Z` | Skipped | Skipped |
+| `python scripts/release.py X.Y.Z --only desktop` (`desktop-vX.Y.Z`) | `frontend`, `desktop`, `cadence-core` | Skipped | Publishes `vX.Y.Z` (**Latest**) | Skipped |
+| `python scripts/release.py X.Y.Z --only ios` (`ios-vX.Y.Z`) | `ios/` only | Skipped | Skipped | Publishes `ios-vX.Y.Z` (`--prerelease --latest=false`) + updates `ios-feed` |
+| `python scripts/release.py X.Y.Z` (`vX.Y.Z` synced) | All manifests | Builds `:latest` + `:X.Y.Z` | Publishes `vX.Y.Z` (**Latest**) | Attaches `.ipa` to `vX.Y.Z` + updates `ios-feed` |
+| **Actions → Publish Cadence Docker Image → Run workflow** | — | Builds (optional `version` & `tag_latest`) | — | — |
+| **Actions → Release Cadence Desktop → Run workflow** | — | — | Toggle `build_desktop` / `build_backend_packs` | — |
+| **Actions → Release Cadence iOS (Unsigned IPA) → Run workflow** | — | — | — | Builds unsigned `.ipa` artifact |
 
+- **Current independent version lines:** Docker/Desktop track `0.1.x` (`v0.1.8` / `docker-v0.1.8`), iOS tracks `0.1.x` independently (`ios-v0.1.1`). The iOS app reads its displayed version directly from `ios/package.json` at build time.
 - Uncheck `build_backend_packs` when running a UI-only desktop build manually to skip the 4 PyInstaller pack runners.
-- Desktop and iOS share the pure-Rust core crate (`crates/cadence-core`) via a Cargo workspace while staying independently configurable (`desktop/` vs `ios/`). The iOS UI has its own isolated Vite entry (`frontend/ios.html` → `dist-ios/`).
+- Desktop and iOS share the pure-Rust core crate (`crates/cadence-core`) via a Cargo workspace while staying independently configurable and versioned (`desktop/` vs `ios/`). The iOS UI has its own isolated Vite entry (`frontend/ios.html` → `dist-ios/`).
 
 ## Additional Guides
 - [`truenas_setup.md`](truenas_setup.md) — TrueNAS SCALE deployment guide (Compose YAML & Custom App UI)

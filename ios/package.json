@@ -1,7 +1,7 @@
 {
   "name": "cadence-ios",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "tauri": "tauri",

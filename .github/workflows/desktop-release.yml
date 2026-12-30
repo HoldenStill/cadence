@@ -114,7 +114,7 @@ jobs:
               --repo "${{ github.repository }}" \
               --title "Cadence $TAG" \
               --draft \
-              --notes "Single lightweight desktop client (~50-120 MB active RAM, ~5-10 MB closed to tray) with offline SQLite cache & write queue. Optional Local Backend packs are listed in \`backend-pack-manifest.json\` and can be enabled under **Settings → Desktop & Server → Standalone Local Backend**. On unified \`v*\` releases, the optional sideloadable iOS build (\`Cadence-unsigned.ipa\` + \`altstore-source.json\`) is also attached here."
+              --notes "Single lightweight desktop client (~50-120 MB active RAM, ~5-10 MB closed to tray) with offline SQLite cache & write queue. Optional Local Backend packs are listed in \`backend-pack-manifest.json\` and can be enabled under **Settings → Desktop & Server → Standalone Local Backend**. Independent iOS builds are published under \`ios-v*\` tags (and attached to synced \`v*\` releases)."
           fi
 
   build-desktop:
@@ -181,7 +181,7 @@ jobs:
           releaseBody: |
             Single lightweight desktop client (~50-120 MB active RAM, ~5-10 MB closed to tray).
             Optional Local Backend packs are listed in `backend-pack-manifest.json` and can be enabled under **Settings → Desktop & Server → Standalone Local Backend**.
-            On unified `v*` releases, the optional sideloadable iOS build (`Cadence-unsigned.ipa` + `altstore-source.json`) is also attached here.
+            Independent iOS builds are published under `ios-v*` tags (and attached to synced `v*` releases).
           releaseDraft: true
           prerelease: false
 

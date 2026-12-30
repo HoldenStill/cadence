@@ -1,10 +1,17 @@
-"""Bump Cadence versions across manifests, commit, tag, and push a release.
+"""Bump Cadence versions independently per release type (or synced for all), commit, tag, and push.
+
+Release policy (Desktop stays GitHub Latest):
+    docker-vX.Y.Z   Docker image only (ghcr.io/holdenstill/cadence:{X.Y.Z,latest}) — no GitHub Release.
+    desktop-vX.Y.Z  Desktop installers + backend packs — publishes vX.Y.Z and marks GitHub Latest.
+    ios-vX.Y.Z      Independent iOS unsigned .ipa — creates ios-vX.Y.Z (--prerelease --latest=false)
+                    and updates the permanent `ios-feed` branch for SideStore / AltStore.
+    vX.Y.Z          Synced full release — bumps all manifests and builds Docker + Desktop (Latest) + iOS.
 
 Usage:
-    python scripts/release.py 0.1.8                  # bump all (Docker + Desktop + iOS), tag v0.1.8, push
-    python scripts/release.py 0.1.8 --only docker    # tag docker-v0.1.8 (Docker image only)
-    python scripts/release.py 0.1.8 --only desktop   # tag desktop-v0.1.8 (Desktop release only)
-    python scripts/release.py 0.1.8 --only ios       # rebuild iOS .ipa and attach to unified v0.1.8 release (tag ios-v0.1.8)
+    python scripts/release.py 0.1.8 --only docker    # tag docker-v0.1.8 (bumps frontend only if changed)
+    python scripts/release.py 0.1.8 --only desktop   # bump desktop + core + frontend, tag desktop-v0.1.8
+    python scripts/release.py 0.1.1 --only ios       # bump ONLY ios/ manifests, tag ios-v0.1.1
+    python scripts/release.py 0.1.8                  # bump all manifests, tag v0.1.8 (Docker + Desktop + iOS)
     python scripts/release.py 0.1.8 --dry-run
 """
 
@@ -99,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     json_targets = (
         IOS_JSON_MANIFESTS
         if args.only == "ios"
+        else [ROOT / "frontend" / "package.json"]
+        if args.only == "docker"
         else [*SHARED_JSON_MANIFESTS, *IOS_JSON_MANIFESTS]
         if args.only == "all"
         else SHARED_JSON_MANIFESTS
@@ -106,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     cargo_targets = (
         IOS_CARGO_TOMLS
         if args.only == "ios"
+        else []
+        if args.only == "docker"
         else [*DESKTOP_CARGO_TOMLS, *IOS_CARGO_TOMLS]
         if args.only == "all"
         else DESKTOP_CARGO_TOMLS
@@ -129,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             "all": f"Docker (:latest + :{version}), Desktop v{version}, and iOS unsigned .ipa v{version}",
             "docker": f"Docker (:latest + :{version})",
             "desktop": f"Desktop v{version}",
-            "ios": f"iOS unsigned .ipa v{version} (attached to unified release v{version}) + AltStore/SideStore source JSON",
+            "ios": f"iOS unsigned .ipa ios-v{version} (pre-release, keeps Desktop Latest) + ios-feed JSON",
         }
         print(f"\nDone! GitHub Actions will now build {labels[args.only]}.")
     else:
