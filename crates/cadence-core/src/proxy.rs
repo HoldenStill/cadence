@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 static USER_AGENT: OnceLock<String> = OnceLock::new();
+static STRICT_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+static INSECURE_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
 
 pub fn set_user_agent(ua: impl Into<String>) {
     let _ = USER_AGENT.set(ua.into());
@@ -47,10 +49,23 @@ pub fn build_client(allow_self_signed_tls: bool) -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
+        .pool_max_idle_per_host(8)
         .danger_accept_invalid_certs(allow_self_signed_tls)
         .user_agent(user_agent())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
+}
+
+fn shared_client(allow_self_signed_tls: bool) -> Result<&'static Client, String> {
+    let slot = if allow_self_signed_tls {
+        &INSECURE_CLIENT
+    } else {
+        &STRICT_CLIENT
+    };
+    match slot.get_or_init(|| build_client(allow_self_signed_tls)) {
+        Ok(client) => Ok(client),
+        Err(err) => Err(err.clone()),
+    }
 }
 
 pub async fn test_connection(
@@ -71,7 +86,7 @@ pub async fn test_connection(
         }
     };
 
-    let client = match build_client(allow_self_signed_tls) {
+    let client = match shared_client(allow_self_signed_tls) {
         Ok(c) => c,
         Err(e) => {
             return ConnectionTestResult {
@@ -154,7 +169,7 @@ pub async fn forward_request(
     path: &str,
     body: Option<Value>,
 ) -> ProxyResponse {
-    let client = match build_client(profile.allow_self_signed_tls) {
+    let client = match shared_client(profile.allow_self_signed_tls) {
         Ok(c) => c,
         Err(e) => {
             return ProxyResponse {
