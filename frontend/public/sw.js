@@ -1,5 +1,5 @@
 /* Cadence lightweight app-shell service worker */
-const CACHE_NAME = "cadence-shell-v1";
+const CACHE_NAME = "cadence-shell-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
