@@ -63,6 +63,30 @@ CREATE TABLE IF NOT EXISTS share_feeds (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS external_calendars (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    radicale_calendar_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    color_hex TEXT NOT NULL DEFAULT '#5B8DEF',
+    refresh_minutes INTEGER NOT NULL DEFAULT 60,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    etag TEXT,
+    last_modified TEXT,
+    last_synced_at TEXT,
+    last_error TEXT,
+    events_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS external_calendar_events (
+    subscription_id INTEGER NOT NULL REFERENCES external_calendars(id) ON DELETE CASCADE,
+    uid TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY (subscription_id, uid)
+);
 """
 
 
@@ -382,6 +406,131 @@ class OverlayDB:
         with self.connection() as conn:
             cur = conn.execute("DELETE FROM share_feeds WHERE id = ?", (feed_id,))
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # external_calendars & external_calendar_events
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_external_calendar(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "radicale_calendar_id": row["radicale_calendar_id"],
+            "name": row["name"],
+            "url": row["url"],
+            "color_hex": row["color_hex"],
+            "refresh_minutes": row["refresh_minutes"],
+            "enabled": bool(row["enabled"]),
+            "etag": row["etag"],
+            "last_modified": row["last_modified"],
+            "last_synced_at": row["last_synced_at"],
+            "last_error": row["last_error"],
+            "events_count": row["events_count"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_external_calendars(self) -> list[dict[str, Any]]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM external_calendars ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+            return [self._row_to_external_calendar(r) for r in rows]
+
+    def list_external_calendar_ids(self) -> set[str]:
+        with self.connection() as conn:
+            rows = conn.execute("SELECT radicale_calendar_id FROM external_calendars").fetchall()
+            return {r["radicale_calendar_id"] for r in rows}
+
+    def get_external_calendar(self, sub_id: int) -> dict[str, Any] | None:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM external_calendars WHERE id = ?", (sub_id,)
+            ).fetchone()
+            return self._row_to_external_calendar(row) if row else None
+
+    def create_external_calendar(
+        self,
+        *,
+        radicale_calendar_id: str,
+        name: str,
+        url: str,
+        color_hex: str,
+        refresh_minutes: int,
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        with self.connection() as conn:
+            cur = conn.execute(
+                "INSERT INTO external_calendars "
+                "(radicale_calendar_id, name, url, color_hex, refresh_minutes, enabled) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (radicale_calendar_id, name, url, color_hex, refresh_minutes, int(enabled)),
+            )
+            sub_id = cur.lastrowid
+            row = conn.execute(
+                "SELECT * FROM external_calendars WHERE id = ?", (sub_id,)
+            ).fetchone()
+            return self._row_to_external_calendar(row)
+
+    def update_external_calendar(self, sub_id: int, **fields: Any) -> dict[str, Any] | None:
+        allowed = {
+            "name",
+            "url",
+            "color_hex",
+            "refresh_minutes",
+            "enabled",
+            "etag",
+            "last_modified",
+            "last_synced_at",
+            "last_error",
+            "events_count",
+        }
+        updates: dict[str, Any] = {}
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            updates[k] = int(v) if k == "enabled" else v
+        if not updates:
+            return self.get_external_calendar(sub_id)
+        set_sql = ", ".join(f"{k} = ?" for k in updates)
+        params = list(updates.values()) + [sub_id]
+        with self.connection() as conn:
+            cur = conn.execute(
+                f"UPDATE external_calendars SET {set_sql}, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+                params,
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM external_calendars WHERE id = ?", (sub_id,)
+            ).fetchone()
+            return self._row_to_external_calendar(row)
+
+    def delete_external_calendar(self, sub_id: int) -> bool:
+        with self.connection() as conn:
+            cur = conn.execute("DELETE FROM external_calendars WHERE id = ?", (sub_id,))
+            return cur.rowcount > 0
+
+    def get_external_event_hashes(self, sub_id: int) -> dict[str, str]:
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT uid, content_hash FROM external_calendar_events WHERE subscription_id = ?",
+                (sub_id,),
+            ).fetchall()
+            return {r["uid"]: r["content_hash"] for r in rows}
+
+    def replace_external_event_hashes(self, sub_id: int, hashes: dict[str, str]) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                "DELETE FROM external_calendar_events WHERE subscription_id = ?",
+                (sub_id,),
+            )
+            if hashes:
+                conn.executemany(
+                    "INSERT INTO external_calendar_events (subscription_id, uid, content_hash) "
+                    "VALUES (?, ?, ?)",
+                    [(sub_id, uid, h) for uid, h in hashes.items()],
+                )
 
     def prune_orphaned_events(self, valid_event_uids: set[str]) -> dict[str, int]:
         """Remove links and metadata referencing events no longer in Radicale."""

@@ -6,6 +6,7 @@ from fastapi import Request
 
 from cadence.caldav_client import CalDAVClient
 from cadence.db import OverlayDB
+from cadence.external_calendars import ExternalCalendarService
 from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
 
@@ -24,3 +25,7 @@ def get_vikunja(request: Request) -> VikunjaClient:
 
 def get_sync(request: Request) -> SyncService:
     return request.app.state.sync
+
+
+def get_external_calendars(request: Request) -> ExternalCalendarService:
+    return request.app.state.external_calendars

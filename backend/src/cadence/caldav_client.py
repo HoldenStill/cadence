@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin, urlparse
+from xml.sax.saxutils import escape as xml_escape
 
 import caldav
 import httpx
@@ -178,6 +179,7 @@ class CalDAVClient:
         resp.raise_for_status()
         root = ET.fromstring(resp.text)
 
+        external_ids = self.db.list_external_calendar_ids()
         result: list[dict[str, Any]] = []
         idx = 0
         for response_el in root.findall("D:response", NS):
@@ -203,6 +205,7 @@ class CalDAVClient:
                 raw_color = color_el.text.strip()
                 color = raw_color[:7] if raw_color.startswith("#") else raw_color
             ctag = ctag_el.text.strip() if ctag_el is not None and ctag_el.text else ""
+            is_ext = cal_id in external_ids
 
             result.append(
                 {
@@ -211,7 +214,8 @@ class CalDAVClient:
                     "name": name,
                     "color_hex": color
                     or DEFAULT_CALENDAR_COLORS[idx % len(DEFAULT_CALENDAR_COLORS)],
-                    "read_only": False,
+                    "read_only": is_ext,
+                    "source": "subscription" if is_ext else "native",
                     "ctag": ctag,
                 }
             )
@@ -311,8 +315,9 @@ class CalDAVClient:
         self, name: str = "Personal", color_hex: str = "#5B8DEF"
     ) -> dict[str, Any]:
         cals = await self.list_calendars()
-        if cals:
-            return cals[0]
+        writable = [c for c in cals if not c.get("read_only")]
+        if writable:
+            return writable[0]
         return await self.create_calendar(name=name, color_hex=color_hex, slug="personal")
 
     def _create_calendar_sync(
@@ -320,12 +325,13 @@ class CalDAVClient:
     ) -> dict[str, Any]:
         cal_id = _slugify(slug or name)
         cal_url = self._calendar_url_for_id(cal_id)
+        safe_name = xml_escape(name)
         xml_body = (
             '<?xml version="1.0" encoding="utf-8" ?>'
             '<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" '
             'xmlns:I="http://apple.com/ns/ical/">'
             "<D:set><D:prop>"
-            f"<D:displayname>{name}</D:displayname>"
+            f"<D:displayname>{safe_name}</D:displayname>"
             f"<I:calendar-color>{color_hex}</I:calendar-color>"
             "<C:supported-calendar-component-set>"
             '<C:comp name="VEVENT"/>'
@@ -362,7 +368,7 @@ class CalDAVClient:
         cal_url = self._calendar_url_for_id(calendar_id)
         props = []
         if name is not None:
-            props.append(f"<D:displayname>{name}</D:displayname>")
+            props.append(f"<D:displayname>{xml_escape(name)}</D:displayname>")
         if color_hex is not None:
             props.append(f"<I:calendar-color>{color_hex}</I:calendar-color>")
         if props:
@@ -476,7 +482,9 @@ class CalDAVClient:
         expanded_all.sort(key=lambda x: x["start"])
         return expanded_all
 
-    def _put_ics_sync(self, calendar_id: str, uid: str, ics_text: str) -> None:
+    def _put_ics_sync(
+        self, calendar_id: str, uid: str, ics_text: str, *, invalidate_cache: bool = True
+    ) -> None:
         cal_url = self._calendar_url_for_id(calendar_id)
         safe_uid = uid.replace("/", "_")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
@@ -486,18 +494,51 @@ class CalDAVClient:
             content=ics_text.encode("utf-8"),
         )
         resp.raise_for_status()
-        self.db.delete_cache_entry(cal_url)
-        self._invalidate_calendars_cache(cal_url)
+        if invalidate_cache:
+            self.db.delete_cache_entry(cal_url)
+            self._invalidate_calendars_cache(cal_url)
 
-    def _delete_ics_sync(self, calendar_id: str, uid: str) -> None:
+    def _delete_ics_sync(
+        self, calendar_id: str, uid: str, *, invalidate_cache: bool = True
+    ) -> None:
         cal_url = self._calendar_url_for_id(calendar_id)
         safe_uid = uid.replace("/", "_")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
         resp = self._get_http_client().delete(event_url)
         if resp.status_code not in (200, 204, 404):
             resp.raise_for_status()
+        if invalidate_cache:
+            self.db.delete_cache_entry(cal_url)
+            self._invalidate_calendars_cache(cal_url)
+
+    async def put_raw_ics(
+        self, calendar_id: str, uid: str, ics_text: str, *, invalidate_cache: bool = True
+    ) -> None:
+        await asyncio.to_thread(
+            self._put_ics_sync, calendar_id, uid, ics_text, invalidate_cache=invalidate_cache
+        )
+
+    async def delete_raw_ics(
+        self, calendar_id: str, uid: str, *, invalidate_cache: bool = True
+    ) -> None:
+        await asyncio.to_thread(
+            self._delete_ics_sync, calendar_id, uid, invalidate_cache=invalidate_cache
+        )
+
+    async def invalidate_calendar_cache(self, calendar_id: str) -> None:
+        cal_url = self._calendar_url_for_id(calendar_id)
         self.db.delete_cache_entry(cal_url)
         self._invalidate_calendars_cache(cal_url)
+
+    async def get_existing_uids(self, calendar_id: str) -> set[str]:
+        cal_url = self._calendar_url_for_id(calendar_id)
+        raw_map = await asyncio.to_thread(self._fetch_all_ics_sync, cal_url)
+        return set(raw_map.keys())
+
+    def is_subscription_calendar(self, calendar_id: str | None) -> bool:
+        if not calendar_id:
+            return False
+        return calendar_id in self.db.list_external_calendar_ids()
 
     async def find_event_raw(self, uid: str, calendar_id: str | None = None) -> tuple[str, str]:
         """Locate (calendar_id, raw_ics) for an event UID."""

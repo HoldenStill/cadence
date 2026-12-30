@@ -21,6 +21,7 @@ class CalendarInfo(BaseModel):
     name: str
     color_hex: str | None = None
     read_only: bool = False
+    source: Literal["native", "subscription"] = "native"
     ctag: str | None = None
 
 
@@ -305,3 +306,60 @@ class ShareFeedUpdate(BaseModel):
     default_privacy: SharePrivacy | None = None
     calendars: list[ShareFeedCalendarItem] | None = None
     enabled: bool | None = None
+
+
+class ExternalCalendarOut(BaseModel):
+    id: int
+    radicale_calendar_id: str
+    name: str
+    url: str
+    color_hex: str
+    refresh_minutes: int
+    enabled: bool = True
+    etag: str | None = None
+    last_modified: str | None = None
+    last_synced_at: str | None = None
+    last_error: str | None = None
+    events_count: int = 0
+    created_at: str
+    updated_at: str
+
+
+class ExternalCalendarCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    url: str = Field(..., min_length=1, max_length=2048)
+    color_hex: str = Field(default="#5B8DEF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    refresh_minutes: int = Field(default=60, ge=5, le=10080)
+    enabled: bool = True
+
+
+class ExternalCalendarUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    refresh_minutes: int | None = Field(default=None, ge=5, le=10080)
+    enabled: bool | None = None
+
+
+class ExternalCalendarSyncResult(BaseModel):
+    subscription: ExternalCalendarOut
+    status: Literal["synced", "not_modified", "error"]
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    error: str | None = None
+
+
+class IcsImportRequest(BaseModel):
+    calendar_id: str = Field(..., min_length=1)
+    ics_text: str = Field(..., min_length=1)
+    mode: Literal["upsert", "copy"] = "upsert"
+
+
+class IcsImportResult(BaseModel):
+    calendar_id: str
+    mode: Literal["upsert", "copy"]
+    imported: int = 0
+    updated: int = 0
+    skipped: int = 0
+    errors: list[str] = Field(default_factory=list)

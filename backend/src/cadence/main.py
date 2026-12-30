@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import AsyncExitStack, asynccontextmanager
+import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
@@ -13,7 +14,8 @@ from cadence.auth import MCPBearerAuthMiddleware
 from cadence.caldav_client import CalDAVClient
 from cadence.config import get_settings
 from cadence.db import OverlayDB
-from cadence.routers import auth, calendars, events, links, shares, tasks
+from cadence.external_calendars import ExternalCalendarService
+from cadence.routers import auth, calendars, events, external_calendars, links, shares, tasks
 from cadence.routers import settings as settings_router
 from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
         vikunja=vikunja,
         default_tz=cfg.cadence_timezone,
     )
+    external_cal_service = ExternalCalendarService(db=db, caldav=caldav)
 
     mcp_app = None
     mcp_instance = None
@@ -70,9 +73,19 @@ def create_app() -> FastAPI:
                 await stack.enter_async_context(mcp_app.lifespan(app))
             elif mcp_instance is not None and hasattr(mcp_instance, "session_manager"):
                 await stack.enter_async_context(mcp_instance.session_manager.run())
+            async def _external_sync_loop() -> None:
+                while True:
+                    await asyncio.sleep(60)
+                    with suppress(Exception):
+                        await external_cal_service.sync_due_subscriptions()
+
+            bg_task = asyncio.create_task(_external_sync_loop())
             try:
                 yield
             finally:
+                bg_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await bg_task
                 await vikunja.aclose()
                 await caldav.aclose()
 
@@ -81,6 +94,7 @@ def create_app() -> FastAPI:
     app.state.caldav = caldav
     app.state.vikunja = vikunja
     app.state.sync = sync_service
+    app.state.external_calendars = external_cal_service
 
     # Security headers middleware
     @app.middleware("http")
@@ -119,6 +133,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(calendars.router)
+    app.include_router(external_calendars.router)
     app.include_router(events.router)
     app.include_router(tasks.router)
     app.include_router(links.router)

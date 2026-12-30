@@ -40,6 +40,11 @@ async def update_calendar(
     payload: CalendarUpdate,
     caldav: CalDAVClient = Depends(get_caldav),
 ):
+    if caldav.is_subscription_calendar(calendar_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Manage subscribed calendars under Subscriptions & Import",
+        )
     try:
         return await caldav.update_calendar(
             calendar_id=calendar_id,
@@ -51,7 +56,16 @@ async def update_calendar(
 
 
 @router.delete("/{calendar_id}")
-async def delete_calendar(calendar_id: str, sync: SyncService = Depends(get_sync)):
+async def delete_calendar(
+    calendar_id: str,
+    caldav: CalDAVClient = Depends(get_caldav),
+    sync: SyncService = Depends(get_sync),
+):
+    if caldav.is_subscription_calendar(calendar_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Delete subscribed calendars under Subscriptions & Import",
+        )
     result = await sync.delete_calendar_with_cleanup(calendar_id)
     if not result["deleted"]:
         raise HTTPException(status_code=404, detail=f"Calendar '{calendar_id}' not found")

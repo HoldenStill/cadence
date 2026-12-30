@@ -7,7 +7,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from cadence.auth import require_ui_auth
 from cadence.caldav_client import CalDAVClient
 from cadence.deps import get_caldav, get_sync
-from cadence.models import EventCreate, EventOut, EventUpdate, FreeSlot, RecurrenceScope
+from cadence.external_calendars import MAX_ICS_BYTES, import_ics_into_calendar
+from cadence.models import (
+    EventCreate,
+    EventOut,
+    EventUpdate,
+    FreeSlot,
+    IcsImportRequest,
+    IcsImportResult,
+    RecurrenceScope,
+)
 from cadence.sync_service import SyncService
 
 router = APIRouter(
@@ -71,8 +80,40 @@ async def get_event_raw_ics(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/import-ics", response_model=IcsImportResult)
+async def import_ics_events(
+    payload: IcsImportRequest,
+    caldav: CalDAVClient = Depends(get_caldav),
+):
+    raw_bytes = payload.ics_text.encode("utf-8")
+    if len(raw_bytes) > MAX_ICS_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f".ics payload exceeds {MAX_ICS_BYTES // (1024 * 1024)} MB limit",
+        )
+    try:
+        return await import_ics_into_calendar(
+            caldav,
+            calendar_id=payload.calendar_id,
+            raw_bytes=raw_bytes,
+            mode=payload.mode,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("", response_model=EventOut, status_code=status.HTTP_201_CREATED)
-async def create_event(payload: EventCreate, sync: SyncService = Depends(get_sync)):
+async def create_event(
+    payload: EventCreate,
+    caldav: CalDAVClient = Depends(get_caldav),
+    sync: SyncService = Depends(get_sync),
+):
+    if caldav.is_subscription_calendar(payload.calendar_id):
+        raise HTTPException(status_code=403, detail="Subscribed calendars are read-only")
     return await sync.create_event_with_metadata(**payload.model_dump())
 
 
@@ -80,8 +121,13 @@ async def create_event(payload: EventCreate, sync: SyncService = Depends(get_syn
 async def update_event(
     event_uid: str,
     payload: EventUpdate,
+    caldav: CalDAVClient = Depends(get_caldav),
     sync: SyncService = Depends(get_sync),
 ):
+    if caldav.is_subscription_calendar(payload.calendar_id) or caldav.is_subscription_calendar(
+        payload.target_calendar_id
+    ):
+        raise HTTPException(status_code=403, detail="Subscribed calendars are read-only")
     try:
         return await sync.update_event_with_metadata(uid=event_uid, **payload.model_dump())
     except FileNotFoundError as exc:
@@ -106,8 +152,11 @@ async def delete_event(
     scope: RecurrenceScope = Query(default="all"),
     occurrence_start: str | None = Query(default=None),
     delete_linked_tasks: bool = Query(default=False),
+    caldav: CalDAVClient = Depends(get_caldav),
     sync: SyncService = Depends(get_sync),
 ):
+    if caldav.is_subscription_calendar(calendar_id):
+        raise HTTPException(status_code=403, detail="Subscribed calendars are read-only")
     try:
         return await sync.delete_event_with_links(
             uid=event_uid,
