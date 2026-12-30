@@ -134,9 +134,14 @@ function EventInspector({
   onUnlink: InspectorDrawerProps["onUnlink"];
 }) {
   const existing = selection.kind === "event" ? selection.event : null;
+  const sourceCalendar = existing
+    ? calendars.find((c) => c.id === existing.calendar_id)
+    : undefined;
+  const isReadOnlyEvent = Boolean(sourceCalendar?.read_only);
+  const writableCalendars = calendars.filter((c) => !c.read_only);
   const [title, setTitle] = useState(existing?.title || "");
   const [calendarId, setCalendarId] = useState(
-    existing?.calendar_id || calendars[0]?.id || "",
+    existing?.calendar_id || writableCalendars[0]?.id || calendars[0]?.id || "",
   );
   const [allDay, setAllDay] = useState(
     existing ? existing.all_day : selection.kind === "new-event" ? selection.allDay : false,
@@ -156,7 +161,7 @@ function EventInspector({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (isReadOnlyEvent || !title.trim()) return;
     const startIso = allDay ? start.slice(0, 10) : new Date(start).toISOString();
     const endIso = allDay ? end.slice(0, 10) : new Date(end).toISOString();
 
@@ -192,13 +197,31 @@ function EventInspector({
       <div className="drawer-backdrop" onClick={onClose} />
       <aside className="inspector-drawer" role="dialog" aria-label="Event inspector">
         <div className="drawer-header">
-          <span className="drawer-title">{existing ? "Edit event" : "New event"}</span>
+          <span className="drawer-title">
+            {existing ? (isReadOnlyEvent ? "Event details" : "Edit event") : "New event"}
+          </span>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </div>
 
         <form className="drawer-body" id="event-inspector-form" onSubmit={handleSubmit}>
+          {isReadOnlyEvent && (
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: 8,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+                fontSize: 12,
+                color: "var(--text-muted)",
+              }}
+            >
+              Read-only event from subscribed calendar{" "}
+              <strong>{sourceCalendar?.name}</strong>. Manage this feed under Subscriptions &amp;
+              Import.
+            </div>
+          )}
           <label className="field">
             <span className="field-label">Title</span>
             <input
@@ -207,12 +230,13 @@ function EventInspector({
               placeholder="Event title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus
+              readOnly={isReadOnlyEvent}
+              autoFocus={!isReadOnlyEvent}
               required
             />
           </label>
 
-          {!existing && calendars.length > 0 && (
+          {!existing && writableCalendars.length > 0 && (
             <label className="field">
               <span className="field-label">Calendar</span>
               <select
@@ -220,7 +244,7 @@ function EventInspector({
                 value={calendarId}
                 onChange={(e) => setCalendarId(e.target.value)}
               >
-                {calendars.map((c) => (
+                {writableCalendars.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -364,7 +388,7 @@ function EventInspector({
         </form>
 
         <div className="drawer-footer">
-          {existing ? (
+          {existing && !isReadOnlyEvent ? (
             <button
               type="button"
               className="btn btn-danger"
@@ -378,11 +402,13 @@ function EventInspector({
           )}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn" onClick={onClose}>
-              Cancel
+              {isReadOnlyEvent ? "Close" : "Cancel"}
             </button>
-            <button type="submit" form="event-inspector-form" className="btn btn-primary">
-              {existing ? "Save changes" : "Save event"}
-            </button>
+            {!isReadOnlyEvent && (
+              <button type="submit" form="event-inspector-form" className="btn btn-primary">
+                {existing ? "Save changes" : "Save event"}
+              </button>
+            )}
           </div>
         </div>
       </aside>

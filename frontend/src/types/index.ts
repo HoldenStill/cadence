@@ -26,7 +26,43 @@ export interface CalendarInfo {
   name: string;
   color_hex: string | null;
   read_only: boolean;
+  source?: "native" | "subscription";
   ctag: string | null;
+}
+
+export interface ExternalCalendarItem {
+  id: number;
+  radicale_calendar_id: string;
+  name: string;
+  url: string;
+  color_hex: string;
+  refresh_minutes: number;
+  enabled: boolean;
+  etag: string | null;
+  last_modified: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+  events_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExternalCalendarSyncResult {
+  subscription: ExternalCalendarItem;
+  status: "synced" | "not_modified" | "error";
+  added: number;
+  updated: number;
+  removed: number;
+  error: string | null;
+}
+
+export interface IcsImportResult {
+  calendar_id: string;
+  mode: "upsert" | "copy";
+  imported: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
 }
 
 export interface LinkedTaskSummary {

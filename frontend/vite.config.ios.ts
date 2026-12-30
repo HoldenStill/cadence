@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+
+const iosPkg = JSON.parse(
+  readFileSync(resolve(__dirname, "../ios/package.json"), "utf-8"),
+) as { version: string };
 
 /**
  * Isolated Vite build strictly for the Cadence iOS (.ipa) shell.
@@ -9,6 +14,9 @@ import react from "@vitejs/plugin-react";
  */
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __CADENCE_IOS_VERSION__: JSON.stringify(iosPkg.version),
+  },
   server: {
     port: 5174,
     proxy: {

@@ -3,6 +3,9 @@ import type {
   BucketItem,
   CalendarEventItem,
   CalendarInfo,
+  ExternalCalendarItem,
+  ExternalCalendarSyncResult,
+  IcsImportResult,
   LabelItem,
   ProjectInfo,
   RecurrenceScope,
@@ -905,4 +908,50 @@ export const api = {
     req<ShareFeedItem>(`/api/shares/${id}/regenerate`, { method: "POST" }),
   deleteShare: (id: number) =>
     req<{ deleted: boolean }>(`/api/shares/${id}`, { method: "DELETE" }),
+
+  // External .ics subscriptions (mirrored to Radicale ext-<slug>) & one-time import
+  listExternalCalendars: () =>
+    req<ExternalCalendarItem[]>("/api/external-calendars"),
+  createExternalCalendar: (payload: {
+    name: string;
+    url: string;
+    color_hex: string;
+    refresh_minutes: number;
+    enabled?: boolean;
+  }) =>
+    req<ExternalCalendarSyncResult>("/api/external-calendars", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateExternalCalendar: (
+    id: number,
+    payload: {
+      name?: string;
+      url?: string;
+      color_hex?: string;
+      refresh_minutes?: number;
+      enabled?: boolean;
+    },
+  ) =>
+    req<ExternalCalendarItem>(`/api/external-calendars/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  syncExternalCalendar: (id: number) =>
+    req<ExternalCalendarSyncResult>(`/api/external-calendars/${id}/sync`, {
+      method: "POST",
+    }),
+  deleteExternalCalendar: (id: number) =>
+    req<{ deleted: boolean; id: number }>(`/api/external-calendars/${id}`, {
+      method: "DELETE",
+    }),
+  importIcsEvents: (payload: {
+    calendar_id: string;
+    ics_text: string;
+    mode: "upsert" | "copy";
+  }) =>
+    req<IcsImportResult>("/api/events/import-ics", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

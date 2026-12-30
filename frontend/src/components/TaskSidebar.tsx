@@ -6,8 +6,10 @@ import {
   ChevronRight,
   Clock,
   Link2,
+  Lock,
   Pencil,
   Plus,
+  Rss,
   Star,
   Trash2,
   X,
@@ -27,6 +29,7 @@ interface TaskSidebarProps {
   onCreateCalendar: (name: string, colorHex: string) => Promise<void>;
   onUpdateCalendar: (id: string, name: string, colorHex: string) => Promise<void>;
   onDeleteCalendar: (id: string) => Promise<void>;
+  onOpenExternalCalendars?: () => void;
   projects: ProjectInfo[];
   selectedProjectId: number | null;
   onSelectProject: (id: number | null) => void;
@@ -52,6 +55,7 @@ export function TaskSidebar({
   onCreateCalendar,
   onUpdateCalendar,
   onDeleteCalendar,
+  onOpenExternalCalendars,
   projects,
   selectedProjectId,
   onSelectProject,
@@ -175,16 +179,30 @@ export function TaskSidebar({
       <div className="sidebar-section">
         <div className="sidebar-header">
           <span>Calendars</span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            style={{ width: 22, height: 22 }}
-            onClick={() => setAddingCal((v) => !v)}
-            aria-label="Add calendar"
-            title="Add calendar"
-          >
-            <Plus size={14} />
-          </button>
+          <div style={{ display: "inline-flex", gap: 2 }}>
+            {onOpenExternalCalendars && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ width: 22, height: 22 }}
+                onClick={onOpenExternalCalendars}
+                aria-label="Subscriptions and import"
+                title="Subscriptions & .ics import"
+              >
+                <Rss size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 22, height: 22 }}
+              onClick={() => setAddingCal((v) => !v)}
+              aria-label="Add calendar"
+              title="Add calendar"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
         </div>
 
         <div className="calendar-list">
@@ -222,22 +240,31 @@ export function TaskSidebar({
                   {visible && <Check size={10} strokeWidth={3} />}
                 </span>
                 <span style={{ flex: 1, fontSize: 13 }}>{cal.name}</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon row-hover-action"
-                  style={{ width: 22, height: 22 }}
-                  aria-label={`Edit calendar ${cal.name}`}
-                  title={`Edit ${cal.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEditingCal(cal);
-                    setEditCalName(cal.name);
-                    setEditCalColor(cal.color_hex || EVENT_PALETTE[0].hex);
-                    setConfirmDeleteCal(false);
-                  }}
-                >
-                  <Pencil size={12} />
-                </button>
+                {cal.read_only ? (
+                  <span
+                    title="Read-only subscribed calendar"
+                    style={{ display: "inline-flex", color: "var(--text-muted)", paddingRight: 4 }}
+                  >
+                    <Lock size={11} />
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon row-hover-action"
+                    style={{ width: 22, height: 22 }}
+                    aria-label={`Edit calendar ${cal.name}`}
+                    title={`Edit ${cal.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingCal(cal);
+                      setEditCalName(cal.name);
+                      setEditCalColor(cal.color_hex || EVENT_PALETTE[0].hex);
+                      setConfirmDeleteCal(false);
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
               </div>
             );
           })}

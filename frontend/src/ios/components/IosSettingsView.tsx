@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bell, LogOut, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Bell, LogOut, Plus, RefreshCw, RotateCcw, Rss, Trash2 } from "lucide-react";
 import {
   desktop,
   type OutboxItem,
@@ -16,6 +16,7 @@ import { iosBridge, isNativeIosRuntime, setHapticsEnabledCache, type IosSettings
 interface IosSettingsViewProps {
   uiSettings: UISettings;
   onUpdateUiSettings: (updates: Partial<UISettings>) => void;
+  onOpenExternalCalendars?: () => void;
   onSyncNow: () => Promise<void>;
   onProfileSwitched: () => void;
   onClearCache: () => void;
@@ -38,6 +39,7 @@ const COMMON_TIMEZONES = [
 export function IosSettingsView({
   uiSettings,
   onUpdateUiSettings,
+  onOpenExternalCalendars,
   onSyncNow,
   onProfileSwitched,
   onClearCache,
@@ -233,6 +235,15 @@ export function IosSettingsView({
               onChange={(e) => onUpdateUiSettings({ week_start: e.target.checked ? 1 : 0 })}
             />
           </div>
+          {onOpenExternalCalendars && (
+            <button type="button" className="ios-row" onClick={onOpenExternalCalendars}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Rss size={16} color="var(--accent-primary)" />
+                Subscriptions &amp; .ics import
+              </span>
+              <span style={{ color: "var(--text-muted)", fontSize: 13 }}>Manage</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -505,7 +516,7 @@ export function IosSettingsView({
           </button>
         </div>
         <p className="ios-group-footnote">
-          Cadence iOS v0.1.7 (com.cadence.ios). Sideloaded with a free Apple ID: refresh every 7
+          Cadence iOS v{__CADENCE_IOS_VERSION__} (com.cadence.ios). Sideloaded with a free Apple ID: refresh every 7
           days via SideStore or AltStore.
         </p>
       </section>

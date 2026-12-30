@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type FullCalendar from "@fullcalendar/react";
 import { AnimatePresence, MotionConfig } from "motion/react";
 import {
@@ -37,6 +37,12 @@ import { IOS_TABS, iosBridge, isNativeIosRuntime, setHapticsEnabledCache, type I
 import { IosLoginScreen } from "./components/IosLoginScreen";
 import { IosOnboarding } from "./components/IosOnboarding";
 import { IosSettingsView } from "./components/IosSettingsView";
+
+const ExternalCalendarsModal = lazy(() =>
+  import("../components/ExternalCalendarsModal").then((m) => ({
+    default: m.ExternalCalendarsModal,
+  })),
+);
 
 const DEFAULT_SETTINGS: UISettings = {
   theme: "dark",
@@ -92,6 +98,7 @@ export function IosApp() {
   const [drawer, setDrawer] = useState<DrawerSelection | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddKind, setQuickAddKind] = useState<QuickAddKind>("task");
+  const [showExternalCals, setShowExternalCals] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -183,7 +190,8 @@ export function IosApp() {
     quickAddOpen ||
     Boolean(pendingScope) ||
     Boolean(pendingDelete) ||
-    mobileNavOpen;
+    mobileNavOpen ||
+    showExternalCals;
 
   useEffect(() => {
     if (!nativeIos) return;
@@ -746,6 +754,7 @@ export function IosApp() {
             <IosSettingsView
               uiSettings={settings}
               onUpdateUiSettings={updateSettings}
+              onOpenExternalCalendars={() => setShowExternalCals(true)}
               onSyncNow={refreshAll}
               onProfileSwitched={() => {
                 clearSnapshot();
@@ -808,6 +817,10 @@ export function IosApp() {
                 onDeleteCalendar={async (id) => {
                   await api.deleteCalendar(id);
                   await Promise.all([refreshCalendars(), refreshEvents()]);
+                }}
+                onOpenExternalCalendars={() => {
+                  setMobileNavOpen(false);
+                  setShowExternalCals(true);
                 }}
                 projects={projects}
                 selectedProjectId={selectedProjectId}
@@ -1011,6 +1024,19 @@ export function IosApp() {
             }}
             onClose={() => setPendingDelete(null)}
           />
+        )}
+
+        {showExternalCals && (
+          <Suspense fallback={null}>
+            <ExternalCalendarsModal
+              calendars={calendars}
+              onChanged={async () => {
+                await Promise.all([refreshCalendars(), refreshEvents()]);
+              }}
+              onClose={() => setShowExternalCals(false)}
+              notify={notify}
+            />
+          </Suspense>
         )}
 
         {toast && <div className="ios-toast">{toast}</div>}

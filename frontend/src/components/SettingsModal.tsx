@@ -7,6 +7,7 @@ import {
   Monitor,
   Palette,
   RefreshCw,
+  Rss,
   Share2,
   Trash2,
 } from "lucide-react";
@@ -34,6 +35,7 @@ interface SettingsModalProps {
   onSyncNow: () => Promise<void>;
   onClearCache: () => void;
   onOpenShares: () => void;
+  onOpenExternalCalendars?: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
@@ -79,6 +81,7 @@ export function SettingsModal({
   onSyncNow,
   onClearCache,
   onOpenShares,
+  onOpenExternalCalendars,
   onLogout,
   onClose,
 }: SettingsModalProps) {
@@ -414,10 +417,18 @@ export function SettingsModal({
 
               <div className="field">
                 <span className="field-label">Calendar sharing</span>
-                <button type="button" className="btn" onClick={onOpenShares}>
-                  <Share2 size={14} />
-                  Shared feeds
-                </button>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="btn" onClick={onOpenShares}>
+                    <Share2 size={14} />
+                    Shared feeds
+                  </button>
+                  {onOpenExternalCalendars && (
+                    <button type="button" className="btn" onClick={onOpenExternalCalendars}>
+                      <Rss size={14} />
+                      Subscriptions &amp; .ics import
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="field">

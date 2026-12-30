@@ -3,6 +3,7 @@ import { CalendarDays, CheckSquare, Clock, MapPin, Star, X } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react";
 import type { CalendarInfo, ProjectInfo } from "../types";
 import { EVENT_PALETTE, PRIORITY_LABELS } from "../types";
+import { parseQuickAdd } from "../utils/nlpQuickAdd";
 import { toLocalDateTimeInput } from "../utils/rrule";
 
 export type QuickAddKind = "task" | "event";
@@ -86,6 +87,19 @@ export function QuickAddSheet({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const dragStartY = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [nlpDismissed, setNlpDismissed] = useState(false);
+
+  const writableCalendars = useMemo(
+    () => calendars.filter((c) => !c.read_only),
+    [calendars],
+  );
+
+  const parsedNlp = useMemo(() => {
+    const raw = kind === "task" ? taskTitle : eventTitle;
+    if (!raw.trim() || nlpDismissed) return null;
+    const res = parseQuickAdd(raw, kind, projects, writableCalendars, defaultEventDuration);
+    return res.chips.length > 0 && res.cleanTitle.length > 0 ? res : null;
+  }, [kind, taskTitle, eventTitle, nlpDismissed, projects, writableCalendars, defaultEventDuration]);
 
   const todayYmd = useMemo(() => formatDateYmd(new Date()), []);
   const tomorrowYmd = useMemo(() => {
@@ -103,6 +117,7 @@ export function QuickAddSheet({
     if (!open) return;
     setKind(initialKind);
     setDragOffsetY(0);
+    setNlpDismissed(false);
     setTaskTitle("");
     setDueDate("");
     setPriority(0);
@@ -118,11 +133,15 @@ export function QuickAddSheet({
     setEnd(bounds.end);
     setLocation("");
     setColorHex(EVENT_PALETTE[0].hex);
-    setCalendarId(defaultCalendarId || calendars[0]?.id || "");
+    setCalendarId(
+      (defaultCalendarId && writableCalendars.some((c) => c.id === defaultCalendarId)
+        ? defaultCalendarId
+        : writableCalendars[0]?.id) || "",
+    );
 
     const timer = window.setTimeout(() => titleInputRef.current?.focus(), 120);
     return () => window.clearTimeout(timer);
-  }, [open, initialKind, projects, calendars, defaultCalendarId, defaultProjectId, defaultEventDuration]);
+  }, [open, initialKind, projects, writableCalendars, defaultCalendarId, defaultProjectId, defaultEventDuration]);
 
   useEffect(() => {
     if (!open) return;
@@ -139,26 +158,34 @@ export function QuickAddSheet({
     setSubmitting(true);
     try {
       if (kind === "task") {
-        const trimmed = taskTitle.trim();
+        const trimmed = (parsedNlp?.cleanTitle || taskTitle).trim();
         if (!trimmed) return;
+        const resolvedDue = dueDate || parsedNlp?.dueDate || null;
+        const resolvedPriority = priority || parsedNlp?.priority || 0;
+        const resolvedFav = isFavorite || Boolean(parsedNlp?.isFavorite);
+        const resolvedEstimate = estimate > 0 ? estimate : parsedNlp?.durationMinutes ?? null;
+        const resolvedProjectId =
+          parsedNlp?.projectId ?? (projectId === "" ? null : Number(projectId));
         await onCreateTask({
           title: trimmed,
-          project_id: projectId === "" ? null : Number(projectId),
-          due_date: dueDate || null,
-          priority,
-          is_favorite: isFavorite,
-          estimate_minutes: estimate > 0 ? estimate : null,
+          project_id: resolvedProjectId,
+          due_date: resolvedDue,
+          priority: resolvedPriority,
+          is_favorite: resolvedFav,
+          estimate_minutes: resolvedEstimate,
         });
       } else {
-        const trimmed = eventTitle.trim();
+        const trimmed = (parsedNlp?.cleanTitle || eventTitle).trim();
         if (!trimmed) return;
-        const startIso = allDay ? start.slice(0, 10) : new Date(start).toISOString();
-        const endIso = allDay ? end.slice(0, 10) : new Date(end).toISOString();
+        const effectiveStart = parsedNlp?.startLocal || start;
+        const effectiveEnd = parsedNlp?.endLocal || end;
+        const startIso = allDay ? effectiveStart.slice(0, 10) : new Date(effectiveStart).toISOString();
+        const endIso = allDay ? effectiveEnd.slice(0, 10) : new Date(effectiveEnd).toISOString();
         await onCreateEvent({
           title: trimmed,
           start_datetime: startIso,
           end_datetime: endIso,
-          calendar_id: calendarId || null,
+          calendar_id: parsedNlp?.calendarId || calendarId || null,
           all_day: allDay,
           color_hex: colorHex,
           location: location.trim() || null,
@@ -265,11 +292,35 @@ export function QuickAddSheet({
                     ref={titleInputRef}
                     type="text"
                     className="input input-full quick-add-title-input"
-                    placeholder="What needs to be done?"
+                    placeholder="What needs to be done? (e.g. tomorrow !high ~30m #Inbox)"
                     value={taskTitle}
-                    onChange={(e) => setTaskTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTaskTitle(e.target.value);
+                      setNlpDismissed(false);
+                    }}
                     required
                   />
+                  {parsedNlp && (
+                    <div className="quick-chip-row" aria-label="Detected fields">
+                      {parsedNlp.chips.map((chip) => (
+                        <span
+                          key={`${chip.key}-${chip.label}`}
+                          className="quick-chip active"
+                          style={{ cursor: "default", fontSize: 11.5 }}
+                        >
+                          {chip.label}
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        className="quick-chip"
+                        style={{ fontSize: 11.5 }}
+                        onClick={() => setNlpDismissed(true)}
+                      >
+                        Keep literal
+                      </button>
+                    </div>
+                  )}
 
                   <div className="quick-chip-row" aria-label="Quick due date">
                     {[
@@ -367,14 +418,38 @@ export function QuickAddSheet({
                     ref={titleInputRef}
                     type="text"
                     className="input input-full quick-add-title-input"
-                    placeholder="Event title"
+                    placeholder="Event title (e.g. Gym tomorrow 6pm-7pm)"
                     value={eventTitle}
-                    onChange={(e) => setEventTitle(e.target.value)}
+                    onChange={(e) => {
+                      setEventTitle(e.target.value);
+                      setNlpDismissed(false);
+                    }}
                     required
                   />
+                  {parsedNlp && (
+                    <div className="quick-chip-row" aria-label="Detected fields">
+                      {parsedNlp.chips.map((chip) => (
+                        <span
+                          key={`${chip.key}-${chip.label}`}
+                          className="quick-chip active"
+                          style={{ cursor: "default", fontSize: 11.5 }}
+                        >
+                          {chip.label}
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        className="quick-chip"
+                        style={{ fontSize: 11.5 }}
+                        onClick={() => setNlpDismissed(true)}
+                      >
+                        Keep literal
+                      </button>
+                    </div>
+                  )}
 
                   <div className="field-row quick-add-meta-row">
-                    {calendars.length > 0 && (
+                    {writableCalendars.length > 0 && (
                       <label className="field">
                         <span className="field-label">Calendar</span>
                         <select
@@ -382,7 +457,7 @@ export function QuickAddSheet({
                           value={calendarId}
                           onChange={(e) => setCalendarId(e.target.value)}
                         >
-                          {calendars.map((c) => (
+                          {writableCalendars.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
                             </option>

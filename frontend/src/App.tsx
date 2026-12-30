@@ -32,6 +32,11 @@ const ShareFeedsModal = lazy(() =>
     default: m.ShareFeedsModal,
   })),
 );
+const ExternalCalendarsModal = lazy(() =>
+  import("./components/ExternalCalendarsModal").then((m) => ({
+    default: m.ExternalCalendarsModal,
+  })),
+);
 import { clearSnapshot, loadSnapshot, saveSnapshot } from "./utils/cache";
 import { applyThemeSettings } from "./utils/theme";
 import { useUndoHistory } from "./utils/useUndoHistory";
@@ -178,6 +183,7 @@ export function App() {
   const [drawer, setDrawer] = useState<DrawerSelection | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const [showShares, setShowShares] = useState(false);
+  const [showExternalCals, setShowExternalCals] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddKind, setQuickAddKind] = useState<QuickAddKind>("task");
   const [toast, setToast] = useState<{ msg: string; undoId?: string } | null>(null);
@@ -539,6 +545,7 @@ export function App() {
         setShowCommand(false);
         setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : cur));
         setShowShares(false);
+        setShowExternalCals(false);
         setPendingScope(null);
         setPendingDelete(null);
         setDrawer(null);
@@ -1288,6 +1295,7 @@ export function App() {
             onCreateCalendar={handleCreateCalendar}
             onUpdateCalendar={handleUpdateCalendar}
             onDeleteCalendar={handleDeleteCalendar}
+            onOpenExternalCalendars={() => setShowExternalCals(true)}
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={setSelectedProjectId}
@@ -1370,6 +1378,9 @@ export function App() {
               }}
               onOpenShares={() => {
                 setShowShares(true);
+              }}
+              onOpenExternalCalendars={() => {
+                setShowExternalCals(true);
               }}
               onLogout={() => {
                 void api.logout().then(() => {
@@ -1839,6 +1850,19 @@ export function App() {
           <ShareFeedsModal
             calendars={calendars}
             onClose={() => setShowShares(false)}
+            notify={notify}
+          />
+        </Suspense>
+      )}
+
+      {showExternalCals && (
+        <Suspense fallback={null}>
+          <ExternalCalendarsModal
+            calendars={calendars}
+            onChanged={async () => {
+              await Promise.all([refreshBootstrap(), refreshEvents()]);
+            }}
+            onClose={() => setShowExternalCals(false)}
             notify={notify}
           />
         </Suspense>
