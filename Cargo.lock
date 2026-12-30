@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "keyring",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-desktop"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "cadence-core",
  "chrono",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-ios"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cadence-core",
  "chrono",

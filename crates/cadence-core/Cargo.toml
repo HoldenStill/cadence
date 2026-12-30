@@ -1,6 +1,6 @@
 [package]
 name = "cadence-core"
-version = "0.1.7"
+version = "0.1.8"
 description = "Shared offline SQLite cache, outbox sync, server profiles, HTTP proxy, and reminder planner for Cadence clients"
 authors = ["Cadence"]
 edition = "2021"
