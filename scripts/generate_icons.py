@@ -98,10 +98,14 @@ def render_master(size: int = 1024, glyph_scale: float = 1.0) -> Image.Image:
     return canvas.convert("RGB")
 
 
-def save_resized(master: Image.Image, path: Path, px: int) -> None:
+def save_resized(master: Image.Image, path: Path, px: int, mode: str = "RGB") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     img = master if master.size == (px, px) else master.resize((px, px), Image.Resampling.LANCZOS)
-    img.convert("RGB").save(path, format="PNG", optimize=True)
+    if mode == "RGBA":
+        # Disable optimize so Pillow keeps PNG color type 6 (RGBA) even when alpha is all 255.
+        img.convert("RGBA").save(path, format="PNG", optimize=False)
+    else:
+        img.convert("RGB").save(path, format="PNG", optimize=True)
 
 
 def main() -> None:
@@ -138,10 +142,12 @@ def main() -> None:
     for name, px in ios_sizes.items():
         save_resized(standard, IOS_ICONS / name, px)
 
-    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "icon.png", 512)
-    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "128x128@2x.png", 256)
-    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "128x128.png", 128)
-    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "32x32.png", 32)
+    # Tauri bundle.icon PNGs must be RGBA (tauri-codegen panics on non-RGBA PNGs);
+    # alpha remains 255 everywhere so the icon stays full-bleed opaque.
+    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "icon.png", 512, mode="RGBA")
+    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "128x128@2x.png", 256, mode="RGBA")
+    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "128x128.png", 128, mode="RGBA")
+    save_resized(standard, ROOT / "ios" / "src-tauri" / "icons" / "32x32.png", 32, mode="RGBA")
     print(f"Generated {4 + len(ios_sizes) + 4} full-bleed opaque icons.")
 
 
