@@ -1,0 +1,58 @@
+{
+  "name": "Cadence",
+  "identifier": "com.cadence.ios.source",
+  "subtitle": "Self-hosted calendar, tasks & planner for iOS",
+  "description": "Official AltStore and SideStore source for Cadence iOS. Unsigned builds are signed locally with your own Apple ID.",
+  "iconURL": "https://raw.githubusercontent.com/HoldenStill/cadence/main/ios/src-tauri/icons/ios/AppIcon-512@2x.png",
+  "website": "https://github.com/HoldenStill/cadence",
+  "tintColor": "#5B8DEF",
+  "apps": [
+    {
+      "name": "Cadence",
+      "bundleIdentifier": "com.cadence.ios",
+      "developerName": "Cadence",
+      "subtitle": "Unified calendar, tasks & offline sync",
+      "localizedDescription": "Connect to your self-hosted Cadence server over HTTPS, LAN, or Tailscale with offline SQLite caching, write queue replay, native UIKit tab bar, haptics, and local scheduled reminders.",
+      "iconURL": "https://raw.githubusercontent.com/HoldenStill/cadence/main/ios/src-tauri/icons/ios/AppIcon-512@2x.png",
+      "tintColor": "#5B8DEF",
+      "category": "productivity",
+      "size": 4656125,
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Cadence connects to self-hosted Cadence servers on your local network or Tailscale."
+        }
+      },
+      "versions": [
+        {
+          "version": "0.1.2",
+          "buildVersion": "0.1.2",
+          "date": "2027-01-01T18:26:32Z",
+          "localizedDescription": "Cadence iOS 0.1.2 (unsigned .ipa for AltStore & SideStore). Includes native UIKit tab bar, edge-to-edge WKWebView, haptics, offline SQLite cache, and pre-scheduled local reminders.",
+          "downloadURL": "https://github.com/HoldenStill/cadence/releases/download/ios-v0.1.2/Cadence-unsigned.ipa",
+          "size": 4656125,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "0.1.1",
+          "buildVersion": "0.1.1",
+          "date": "2026-12-30T03:00:25Z",
+          "localizedDescription": "Cadence iOS 0.1.1 (unsigned .ipa for AltStore & SideStore). Includes native UIKit tab bar, edge-to-edge WKWebView, haptics, offline SQLite cache, and pre-scheduled local reminders.",
+          "downloadURL": "https://github.com/HoldenStill/cadence/releases/download/ios-v0.1.1/Cadence-unsigned.ipa",
+          "size": 4636988,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "0.1.0",
+          "buildVersion": "0.1.0",
+          "date": "2026-12-27T08:51:07Z",
+          "localizedDescription": "Cadence iOS 0.1.0 (unsigned .ipa for AltStore & SideStore). Includes native UIKit tab bar, edge-to-edge WKWebView, haptics, offline SQLite cache, and pre-scheduled local reminders.",
+          "downloadURL": "https://github.com/HoldenStill/cadence/releases/download/ios-v0.1.0/Cadence-unsigned.ipa",
+          "size": 4674733,
+          "minOSVersion": "15.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
