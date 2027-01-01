@@ -1,8 +1,20 @@
 import { FormEvent, useState } from "react";
-import { Calendar, Check, Plus, Repeat, Star, Trash2, Unlink, X } from "lucide-react";
+import { Bell, Calendar, Check, Plus, Repeat, Star, Trash2, Unlink, X } from "lucide-react";
 import { api } from "../api/client";
-import type { CalendarEventItem, CalendarInfo, LabelItem, ProjectInfo, TaskItem } from "../types";
-import { ESTIMATE_PRESETS, EVENT_PALETTE } from "../types";
+import type {
+  CalendarEventItem,
+  CalendarInfo,
+  LabelItem,
+  ProjectInfo,
+  TaskItem,
+  TaskReminder,
+} from "../types";
+import {
+  ESTIMATE_PRESETS,
+  EVENT_PALETTE,
+  EVENT_REMINDER_PRESETS,
+  TASK_REMINDER_PRESETS,
+} from "../types";
 import { describeRrule, TASK_REPEAT_PRESETS, toLocalDateTimeInput } from "../utils/rrule";
 import { RecurrenceModal } from "./RecurrenceModal";
 
@@ -28,6 +40,7 @@ interface InspectorDrawerProps {
     color_hex: string;
     description: string | null;
     location: string | null;
+    reminder_minutes: number[];
   }) => Promise<void>;
   onSaveEvent: (
     event: CalendarEventItem,
@@ -41,6 +54,7 @@ interface InspectorDrawerProps {
       description: string | null;
       location: string | null;
       notes_md: string | null;
+      reminder_minutes: number[];
     },
   ) => Promise<void>;
   onRequestDeleteEvent: (event: CalendarEventItem) => void;
@@ -60,9 +74,11 @@ interface InspectorDrawerProps {
       repeat_after: number;
       repeat_mode: number;
       estimate_minutes: number;
+      reminders: TaskReminder[];
     },
   ) => Promise<void>;
   onSelectTaskById?: (taskId: number) => void;
+  onSetTaskParent?: (task: TaskItem, parentTaskId: number | null) => Promise<void>;
   onScheduleTaskQuick: (task: TaskItem) => Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
 }
@@ -81,6 +97,7 @@ export function InspectorDrawer({
   onUnlink,
   onSaveTask,
   onSelectTaskById,
+  onSetTaskParent,
   onScheduleTaskQuick,
   onRequestDeleteTask,
 }: InspectorDrawerProps) {
@@ -94,6 +111,7 @@ export function InspectorDrawer({
         onRefreshTasks={onRefreshTasks}
         onSave={onSaveTask}
         onSelectTaskById={onSelectTaskById}
+        onSetTaskParent={onSetTaskParent}
         onScheduleQuick={onScheduleTaskQuick}
         onUnlink={onUnlink}
         onRequestDelete={onRequestDeleteTask}
@@ -157,7 +175,20 @@ function EventInspector({
   const [location, setLocation] = useState(existing?.location || "");
   const [description, setDescription] = useState(existing?.description || "");
   const [notesMd, setNotesMd] = useState(existing?.notes_md || "");
+  const [reminderMinutes, setReminderMinutes] = useState<number[]>(
+    existing?.reminder_minutes ? [...existing.reminder_minutes].sort((a, b) => a - b) : [],
+  );
   const [showRrule, setShowRrule] = useState(false);
+
+  function addEventReminder(mins: number) {
+    setReminderMinutes((prev) =>
+      prev.includes(mins) ? prev : [...prev, mins].sort((a, b) => a - b),
+    );
+  }
+
+  function removeEventReminder(mins: number) {
+    setReminderMinutes((prev) => prev.filter((m) => m !== mins));
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -176,6 +207,7 @@ function EventInspector({
         description: description || null,
         location: location || null,
         notes_md: notesMd || null,
+        reminder_minutes: reminderMinutes,
       });
     } else {
       await onCreate({
@@ -188,6 +220,7 @@ function EventInspector({
         color_hex: colorHex,
         description: description || null,
         location: location || null,
+        reminder_minutes: reminderMinutes,
       });
     }
   }
@@ -314,6 +347,62 @@ function EventInspector({
             </button>
           </div>
 
+          <div className="field">
+            <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Bell size={12} /> Reminders
+            </span>
+            {reminderMinutes.length > 0 && (
+              <div className="reminder-chips">
+                {reminderMinutes.map((m) => {
+                  const preset = EVENT_REMINDER_PRESETS.find((p) => p.minutes === m);
+                  const label = preset
+                    ? preset.label
+                    : m === 0
+                      ? "At start"
+                      : m % 1440 === 0
+                        ? `${m / 1440} day${m === 1440 ? "" : "s"} before`
+                        : m % 60 === 0
+                          ? `${m / 60} hr before`
+                          : `${m} min before`;
+                  return (
+                    <span key={m} className="reminder-chip tabular">
+                      <span>{label}</span>
+                      {!isReadOnlyEvent && (
+                        <button
+                          type="button"
+                          className="reminder-chip-remove"
+                          aria-label={`Remove reminder ${label}`}
+                          onClick={() => removeEventReminder(m)}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {!isReadOnlyEvent && (
+              <select
+                className="select-compact"
+                value=""
+                aria-label="Add event reminder"
+                onChange={(e) => {
+                  if (e.target.value !== "") addEventReminder(Number(e.target.value));
+                }}
+              >
+                <option value="">+ Add reminder...</option>
+                {EVENT_REMINDER_PRESETS.filter((p) => !reminderMinutes.includes(p.minutes)).map(
+                  (p) => (
+                    <option key={p.minutes} value={String(p.minutes)}>
+                      {p.label}
+                    </option>
+                  ),
+                )}
+              </select>
+            )}
+          </div>
+
           <label className="field">
             <span className="field-label">Location</span>
             <input
@@ -432,6 +521,7 @@ function TaskInspector({
   onRefreshTasks,
   onSave,
   onSelectTaskById,
+  onSetTaskParent,
   onScheduleQuick,
   onUnlink,
   onRequestDelete,
@@ -443,6 +533,7 @@ function TaskInspector({
   onRefreshTasks: () => Promise<void>;
   onSave: InspectorDrawerProps["onSaveTask"];
   onSelectTaskById?: (taskId: number) => void;
+  onSetTaskParent?: (task: TaskItem, parentTaskId: number | null) => Promise<void>;
   onScheduleQuick: InspectorDrawerProps["onScheduleTaskQuick"];
   onUnlink: InspectorDrawerProps["onUnlink"];
   onRequestDelete: InspectorDrawerProps["onRequestDeleteTask"];
@@ -464,9 +555,33 @@ function TaskInspector({
   });
   const [subtasks, setSubtasks] = useState(task.subtasks);
   const [newSubtask, setNewSubtask] = useState("");
+  const [reminders, setReminders] = useState<TaskReminder[]>(task.reminders || []);
+  const [customReminderAt, setCustomReminderAt] = useState("");
   const [attachedLabelIds, setAttachedLabelIds] = useState<number[]>(
     task.label_items.map((l) => l.id),
   );
+
+  function addRelativeReminder(seconds: number) {
+    setReminders((prev) => {
+      if (prev.some((r) => r.relative_to === "due_date" && r.relative_period === seconds)) {
+        return prev;
+      }
+      return [...prev, { relative_period: seconds, relative_to: "due_date" }];
+    });
+  }
+
+  function addAbsoluteReminder() {
+    if (!customReminderAt) return;
+    const dt = new Date(customReminderAt);
+    if (Number.isNaN(dt.getTime())) return;
+    const iso = dt.toISOString();
+    setReminders((prev) =>
+      prev.some((r) => !r.relative_to && r.reminder === iso)
+        ? prev
+        : [...prev, { reminder: iso, relative_period: 0, relative_to: null }],
+    );
+    setCustomReminderAt("");
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -484,6 +599,7 @@ function TaskInspector({
       repeat_after: preset.seconds,
       repeat_mode: preset.mode,
       estimate_minutes: estimateMinutes,
+      reminders,
     });
   }
 
@@ -545,13 +661,27 @@ function TaskInspector({
 
         <form className="drawer-body" id="task-inspector-form" onSubmit={handleSubmit}>
           {task.parent_task_id && (
-            <button
-              type="button"
-              className="parent-task-pill"
-              onClick={() => task.parent_task_id && onSelectTaskById?.(task.parent_task_id)}
-            >
-              Subtask of: <strong>{task.parent_task_title || `#${task.parent_task_id}`}</strong>
-            </button>
+            <div className="parent-task-pill-row">
+              <button
+                type="button"
+                className="parent-task-pill"
+                onClick={() => task.parent_task_id && onSelectTaskById?.(task.parent_task_id)}
+              >
+                Subtask of: <strong>{task.parent_task_title || `#${task.parent_task_id}`}</strong>
+              </button>
+              {onSetTaskParent && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  style={{ width: 24, height: 24 }}
+                  aria-label="Remove parent task"
+                  title="Make top-level task"
+                  onClick={() => void onSetTaskParent(task, null)}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
           )}
 
           <label className="field">
@@ -668,6 +798,83 @@ function TaskInspector({
               ))}
             </select>
           </label>
+
+          <div className="field">
+            <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Bell size={12} /> Reminders
+            </span>
+            {reminders.length > 0 && (
+              <div className="reminder-chips">
+                {reminders.map((rem, idx) => {
+                  const preset = rem.relative_to
+                    ? TASK_REMINDER_PRESETS.find((p) => p.seconds === rem.relative_period)
+                    : undefined;
+                  const label = rem.relative_to
+                    ? preset
+                      ? preset.label
+                      : `${Math.round(Math.abs(rem.relative_period) / 60)} min before due`
+                    : rem.reminder
+                      ? toLocalDateTimeInput(rem.reminder).replace("T", " ")
+                      : "Reminder";
+                  return (
+                    <span key={`${rem.relative_to || "abs"}-${rem.relative_period}-${rem.reminder || idx}`} className="reminder-chip tabular">
+                      <span>{label}</span>
+                      <button
+                        type="button"
+                        className="reminder-chip-remove"
+                        aria-label={`Remove reminder ${label}`}
+                        onClick={() => setReminders((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            <div className="reminder-add-row">
+              <select
+                className="select-compact"
+                style={{ flex: 1 }}
+                value=""
+                aria-label="Add relative task reminder"
+                onChange={(e) => {
+                  if (e.target.value !== "") addRelativeReminder(Number(e.target.value));
+                }}
+              >
+                <option value="">+ Relative to due...</option>
+                {TASK_REMINDER_PRESETS.map((p) => (
+                  <option key={p.seconds} value={String(p.seconds)}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="reminder-add-row">
+              <input
+                type="datetime-local"
+                className="input tabular"
+                style={{ flex: 1, minWidth: 0 }}
+                aria-label="Custom reminder date and time"
+                value={customReminderAt}
+                onChange={(e) => setCustomReminderAt(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-icon"
+                onClick={addAbsoluteReminder}
+                disabled={!customReminderAt}
+                aria-label="Add custom reminder"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+            {!dueDate && reminders.some((r) => r.relative_to === "due_date") && (
+              <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                Set a due date for relative reminders to trigger.
+              </span>
+            )}
+          </div>
 
           {labels.length > 0 && (
             <div className="field">

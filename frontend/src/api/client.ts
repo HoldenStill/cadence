@@ -14,6 +14,7 @@ import type {
   SharePrivacy,
   SubtaskItem,
   TaskItem,
+  TaskReminder,
   UISettings,
 } from "../types";
 
@@ -281,6 +282,7 @@ export const api = {
     color_hex?: string | null;
     description?: string | null;
     location?: string | null;
+    reminder_minutes?: number[];
   }) => {
     const tempUid = nextTempUid("offline-ev");
     return offlineWrite<CalendarEventItem>({
@@ -309,6 +311,7 @@ export const api = {
           color_hex: payload.color_hex ?? null,
           icon: null,
           notes_md: null,
+          reminder_minutes: payload.reminder_minutes ?? [],
           linked_tasks: [],
           completion_state: "none",
           linked_done_count: 0,
@@ -335,6 +338,7 @@ export const api = {
       description?: string | null;
       location?: string | null;
       notes_md?: string | null;
+      reminder_minutes?: number[];
     },
   ) =>
     offlineWrite<{ uid: string; calendar_id: string }>({
@@ -360,6 +364,10 @@ export const api = {
               description: payload.description !== undefined ? payload.description : existing.description,
               location: payload.location !== undefined ? payload.location : existing.location,
               notes_md: payload.notes_md !== undefined ? payload.notes_md : existing.notes_md,
+              reminder_minutes:
+                payload.reminder_minutes !== undefined
+                  ? payload.reminder_minutes
+                  : existing.reminder_minutes,
             },
             uid.startsWith("offline-"),
           );
@@ -606,6 +614,7 @@ export const api = {
     repeat_mode?: number;
     estimate_minutes?: number | null;
     label_ids?: number[];
+    reminders?: TaskReminder[];
   }) => {
     const tempId = nextTempIntId();
     return offlineWrite<TaskItem>({
@@ -637,6 +646,7 @@ export const api = {
           labels: [],
           label_items: [],
           subtasks: [],
+          reminders: payload.reminders ?? [],
           linked_events: [],
         };
         await desktop.cacheUpsertTask(tempId, optimistic, true);
@@ -659,6 +669,7 @@ export const api = {
       repeat_mode?: number;
       bucket_id?: number;
       estimate_minutes?: number;
+      reminders?: TaskReminder[];
     },
   ) =>
     offlineWrite<TaskItem>({
@@ -745,6 +756,76 @@ export const api = {
       },
     });
   },
+  setTaskParent: (taskId: number, parentTaskId: number | null) =>
+    offlineWrite<TaskItem>({
+      method: "PUT",
+      path: `/api/tasks/${taskId}/parent`,
+      body: { parent_task_id: parentTaskId },
+      opType: "set_task_parent",
+      onOnline: (t) => desktop.cacheUpsertTask(t.id, t, false),
+      onOffline: async () => {
+        const all = await desktop.cacheListTasks<TaskItem>();
+        const child = all.find((t) => t.id === taskId);
+        const oldParentId = child?.parent_task_id ?? null;
+        const newParent = parentTaskId !== null ? all.find((t) => t.id === parentTaskId) : undefined;
+        const updatedChild: TaskItem = {
+          ...(child || {
+            id: taskId,
+            title: "",
+            description: null,
+            done: false,
+            project_id: 1,
+            priority: 0,
+            due_date: null,
+            hex_color: null,
+            is_favorite: false,
+            repeat_after: 0,
+            repeat_mode: 0,
+            bucket_id: 0,
+            estimate_minutes: null,
+            parent_task_id: null,
+            parent_task_title: null,
+            created: null,
+            labels: [],
+            label_items: [],
+            subtasks: [],
+            linked_events: [],
+          }),
+          parent_task_id: parentTaskId,
+          parent_task_title: newParent ? newParent.title : null,
+        };
+        await desktop.cacheUpsertTask(taskId, updatedChild, taskId < 0);
+        if (oldParentId !== null && oldParentId !== parentTaskId) {
+          const oldParent = all.find((t) => t.id === oldParentId);
+          if (oldParent) {
+            await desktop.cacheUpsertTask(
+              oldParentId,
+              { ...oldParent, subtasks: oldParent.subtasks.filter((s) => s.id !== taskId) },
+              oldParentId < 0,
+            );
+          }
+        }
+        if (newParent && newParent.id !== oldParentId && !newParent.subtasks.some((s) => s.id === taskId)) {
+          await desktop.cacheUpsertTask(
+            newParent.id,
+            {
+              ...newParent,
+              subtasks: [
+                ...newParent.subtasks,
+                {
+                  id: updatedChild.id,
+                  title: updatedChild.title,
+                  done: updatedChild.done,
+                  project_id: updatedChild.project_id,
+                },
+              ],
+            },
+            newParent.id < 0,
+          );
+        }
+        return updatedChild;
+      },
+    }),
   deleteTask: (id: number, deleteLinkedEvents = false) =>
     offlineWrite<{ deleted: boolean; linked_events_deleted: number }>({
       method: "DELETE",
@@ -800,6 +881,7 @@ export const api = {
           labels: [],
           label_items: [],
           subtasks: [],
+          reminders: [],
           linked_events: [],
         } as TaskItem);
         const start = new Date(payload.start_datetime);

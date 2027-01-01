@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  CornerDownRight,
   FolderKanban,
   GripVertical,
   Inbox,
@@ -36,6 +37,7 @@ import type {
 } from "../types";
 import { EVENT_PALETTE, PRIORITY_LABELS } from "../types";
 import { describeTaskRepeat, formatEstimate } from "../utils/rrule";
+import { canNestTaskUnder } from "../utils/drag";
 
 export type TasksNavState =
   | { kind: "smart"; key: SmartListKey }
@@ -72,6 +74,7 @@ interface TasksViewProps {
   onProjectContextMenu?: (project: ProjectInfo, x: number, y: number) => void;
   onLabelContextMenu?: (label: LabelItem, x: number, y: number) => void;
   onTaskDragChange?: (task: TaskItem | null) => void;
+  onSetTaskParent?: (task: TaskItem, parentTaskId: number | null) => Promise<void>;
   onMoveTaskBucket?: (
     task: TaskItem,
     bucket: BucketItem,
@@ -111,6 +114,7 @@ export const TasksView = memo(function TasksView({
   onProjectContextMenu,
   onLabelContextMenu,
   onTaskDragChange,
+  onSetTaskParent,
   onMoveTaskBucket,
   notify,
 }: TasksViewProps) {
@@ -143,6 +147,7 @@ export const TasksView = memo(function TasksView({
   const [newBucketTitle, setNewBucketTitle] = useState("");
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
+  const [dragOverSubtaskTargetId, setDragOverSubtaskTargetId] = useState<number | null>(null);
   const [dragOverBucketId, setDragOverBucketId] = useState<number | null>(null);
   const [collapsedBuckets, setCollapsedBuckets] = useState<Set<number>>(() => new Set());
   const [isMobile, setIsMobile] = useState<boolean>(
@@ -602,6 +607,7 @@ export const TasksView = memo(function TasksView({
 
   async function handleDropOnProject(project: ProjectInfo) {
     setDragOverProjectId(null);
+    setDragOverSubtaskTargetId(null);
     if (!draggedTaskId) return;
     const taskId = draggedTaskId;
     setDraggedTaskId(null);
@@ -614,6 +620,25 @@ export const TasksView = memo(function TasksView({
       () => api.updateTask(taskId, { project_id: project.id }),
       `Moved to ${project.title}`,
     );
+  }
+
+  async function handleDropOnTaskAsSubtask(targetTask: TaskItem, rawTaskId: string) {
+    const childId = draggedTaskId ?? (rawTaskId ? Number(rawTaskId) : null);
+    setDragOverSubtaskTargetId(null);
+    setDragOverProjectId(null);
+    setDraggedTaskId(null);
+    onTaskDragChange?.(null);
+    if (!onSetTaskParent || childId === null || Number.isNaN(childId)) return;
+    if (!canNestTaskUnder(tasks, childId, targetTask.id)) return;
+    const child = tasks.find((t) => t.id === childId);
+    if (!child) return;
+    setCollapsedIds((prev) => {
+      if (!prev.has(targetTask.id)) return prev;
+      const next = new Set(prev);
+      next.delete(targetTask.id);
+      return next;
+    });
+    await onSetTaskParent(child, targetTask.id);
   }
 
   return (
@@ -1211,6 +1236,7 @@ export const TasksView = memo(function TasksView({
                     const proj = projectMap.get(task.project_id);
                     const repeatLabel = describeTaskRepeat(task.repeat_after, task.repeat_mode);
                     const isCollapsed = collapsedIds.has(task.id);
+                    const isSubtaskDropTarget = dragOverSubtaskTargetId === task.id;
                     return (
                       <div
                         key={task.id}
@@ -1218,7 +1244,7 @@ export const TasksView = memo(function TasksView({
                         style={{ "--tree-depth": depth } as React.CSSProperties}
                       >
                         <div
-                          className={`task-row swipe-reveal-content ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
+                          className={`task-row swipe-reveal-content ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""} ${isSubtaskDropTarget ? "drop-target-subtask" : ""}`}
                           style={
                             task.hex_color
                               ? {
@@ -1238,7 +1264,45 @@ export const TasksView = memo(function TasksView({
                           onDragEnd={() => {
                             setDraggedTaskId(null);
                             setDragOverProjectId(null);
+                            setDragOverSubtaskTargetId(null);
                             onTaskDragChange?.(null);
+                          }}
+                          onDragOver={(e) => {
+                            if (
+                              !onSetTaskParent ||
+                              draggedTaskId === null ||
+                              !canNestTaskUnder(tasks, draggedTaskId, task.id)
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            if (dragOverSubtaskTargetId !== task.id) {
+                              setDragOverSubtaskTargetId(task.id);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              dragOverSubtaskTargetId === task.id &&
+                              !e.currentTarget.contains(e.relatedTarget as Node | null)
+                            ) {
+                              setDragOverSubtaskTargetId(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!onSetTaskParent) return;
+                            const rawId = e.dataTransfer.getData("text/plain");
+                            const childId = draggedTaskId ?? (rawId ? Number(rawId) : null);
+                            if (
+                              childId === null ||
+                              Number.isNaN(childId) ||
+                              !canNestTaskUnder(tasks, childId, task.id)
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleDropOnTaskAsSubtask(task, rawId);
                           }}
                           onClick={() => onSelectTask(task)}
                           onContextMenu={(e) => {
@@ -1332,6 +1396,13 @@ export const TasksView = memo(function TasksView({
                               ))}
                             </div>
                           </div>
+
+                          {isSubtaskDropTarget && (
+                            <span className="subtask-drop-hint">
+                              <CornerDownRight size={11} />
+                              Make subtask
+                            </span>
+                          )}
 
                           {dueStr && (
                             <span className={`due-pill tabular ${isOverdue ? "overdue" : ""}`}>

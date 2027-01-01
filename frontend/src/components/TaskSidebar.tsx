@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  CornerDownRight,
   Link2,
   Lock,
   Pencil,
@@ -17,7 +18,7 @@ import {
 import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
 import { formatEstimate, minutesToDuration } from "../utils/rrule";
-import { isPointInDeleteZone } from "../utils/drag";
+import { isPointInDeleteZone, canNestTaskUnder } from "../utils/drag";
 
 interface TaskSidebarProps {
   className?: string;
@@ -43,6 +44,7 @@ interface TaskSidebarProps {
   onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
   onTaskDragChange?: (task: TaskItem | null) => void;
   onTaskDragDelete?: (task: TaskItem) => void;
+  onSetTaskParent?: (task: TaskItem, parentTaskId: number | null) => Promise<void>;
 }
 
 export function TaskSidebar({
@@ -69,6 +71,7 @@ export function TaskSidebar({
   onTaskContextMenu,
   onTaskDragChange,
   onTaskDragDelete,
+  onSetTaskParent,
 }: TaskSidebarProps) {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [addingCal, setAddingCal] = useState(false);
@@ -79,6 +82,7 @@ export function TaskSidebar({
   const [editCalColor, setEditCalColor] = useState<string>(EVENT_PALETTE[0].hex);
   const [confirmDeleteCal, setConfirmDeleteCal] = useState(false);
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
+  const [dragOverSubtaskTargetId, setDragOverSubtaskTargetId] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -335,6 +339,7 @@ export function TaskSidebar({
         <div className="task-list" ref={listRef}>
           {orderedRows.map(({ task, depth, childCount }) => {
             const isCollapsed = collapsedIds.has(task.id);
+            const isSubtaskDropTarget = dragOverSubtaskTargetId === task.id;
             const accentStyle = task.hex_color
               ? {
                   borderLeftWidth: 3,
@@ -345,7 +350,7 @@ export function TaskSidebar({
             return (
               <div
                 key={task.id}
-                className={`task-card fc-draggable-task ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""}`}
+                className={`task-card fc-draggable-task ${task.done ? "done" : ""} ${depth > 0 ? "is-subtask" : ""} ${isSubtaskDropTarget ? "drop-target-subtask" : ""}`}
                 style={{
                   marginLeft: depth * 18,
                   ...accentStyle,
@@ -355,31 +360,74 @@ export function TaskSidebar({
                 data-task-estimate={String(task.estimate_minutes || 60)}
                 onClick={() => onSelectTask(task)}
                 onPointerDown={(downEvent) => {
-                  if (downEvent.button !== 0 || !onTaskDragChange) return;
+                  if (downEvent.button !== 0 || (!onTaskDragChange && !onSetTaskParent)) return;
                   const startX = downEvent.clientX;
                   const startY = downEvent.clientY;
                   let started = false;
+                  let currentTargetId: number | null = null;
+                  const findSubtaskTarget = (clientX: number, clientY: number): number | null => {
+                    if (!onSetTaskParent || isPointInDeleteZone(clientX, clientY)) return null;
+                    const container = listRef.current;
+                    if (!container) return null;
+                    const els = document.elementsFromPoint(clientX, clientY);
+                    for (const el of els) {
+                      const card = (el as HTMLElement).closest?.(".task-card[data-task-id]") as
+                        | HTMLElement
+                        | null;
+                      if (!card || !container.contains(card)) continue;
+                      const candidateId = Number(card.getAttribute("data-task-id"));
+                      if (!Number.isNaN(candidateId) && canNestTaskUnder(tasks, task.id, candidateId)) {
+                        return candidateId;
+                      }
+                      return null;
+                    }
+                    return null;
+                  };
                   const onMove = (moveEvent: PointerEvent) => {
                     if (
                       !started &&
                       Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 6
                     ) {
                       started = true;
-                      onTaskDragChange(task);
+                      onTaskDragChange?.(task);
+                    }
+                    if (started && onSetTaskParent) {
+                      const nextTarget = findSubtaskTarget(moveEvent.clientX, moveEvent.clientY);
+                      if (nextTarget !== currentTargetId) {
+                        currentTargetId = nextTarget;
+                        setDragOverSubtaskTargetId(nextTarget);
+                      }
                     }
                   };
                   const onUp = (upEvent: PointerEvent) => {
                     window.removeEventListener("pointermove", onMove);
                     window.removeEventListener("pointerup", onUp);
+                    window.removeEventListener("pointercancel", onUp);
                     if (started) {
-                      onTaskDragChange(null);
+                      const dropTargetId = currentTargetId;
+                      currentTargetId = null;
+                      setDragOverSubtaskTargetId(null);
+                      onTaskDragChange?.(null);
                       if (isPointInDeleteZone(upEvent.clientX, upEvent.clientY)) {
                         onTaskDragDelete?.(task);
+                      } else if (
+                        dropTargetId !== null &&
+                        onSetTaskParent &&
+                        canNestTaskUnder(tasks, task.id, dropTargetId)
+                      ) {
+                        setCollapsedIds((prev) => {
+                          if (!prev.has(dropTargetId)) return prev;
+                          const next = new Set(prev);
+                          next.delete(dropTargetId);
+                          return next;
+                        });
+                        void onSetTaskParent(task, dropTargetId);
                       }
                     }
                   };
                   window.addEventListener("pointermove", onMove);
                   window.addEventListener("pointerup", onUp);
+                  window.addEventListener("pointercancel", onUp);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -448,6 +496,11 @@ export function TaskSidebar({
                     </div>
                   )}
                 </div>
+                {isSubtaskDropTarget && (
+                  <span className="subtask-drop-hint subtask-drop-hint-compact" title="Drop to make subtask">
+                    <CornerDownRight size={11} />
+                  </span>
+                )}
               </div>
             );
           })}

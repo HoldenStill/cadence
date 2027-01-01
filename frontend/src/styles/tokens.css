@@ -1940,6 +1940,13 @@ textarea:focus-visible {
   border-radius: 1px;
 }
 
+.parent-task-pill-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+}
+
 .parent-task-pill {
   display: inline-flex;
   align-items: center;
@@ -1958,10 +1965,81 @@ textarea:focus-visible {
   color: var(--text-primary);
 }
 
+.reminder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.reminder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.reminder-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.reminder-chip-remove:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.reminder-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .nav-row.drop-target {
   background: rgba(91, 141, 239, 0.2);
   outline: 1.5px dashed var(--accent-primary);
   outline-offset: -1.5px;
+}
+
+.task-row.drop-target-subtask,
+.task-card.drop-target-subtask {
+  background: color-mix(in srgb, var(--accent-primary) 13%, var(--bg-surface)) !important;
+  outline: 1.5px dashed var(--accent-primary);
+  outline-offset: -1.5px;
+  box-shadow: inset 3px 0 0 var(--accent-primary);
+}
+
+.subtask-drop-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.subtask-drop-hint-compact {
+  padding: 2px 5px;
 }
 
 .kanban-col.drop-target-col {

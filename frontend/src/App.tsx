@@ -9,7 +9,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ContextMenu } from "./components/ContextMenu";
 import { DeleteLinkedDialog } from "./components/DeleteLinkedDialog";
 import { DragDeleteZone } from "./components/DragDeleteZone";
-import { isPointInDeleteZone } from "./utils/drag";
+import { isPointInDeleteZone, reparentTaskList } from "./utils/drag";
 import { InspectorDrawer, type DrawerSelection } from "./components/InspectorDrawer";
 import { LoginScreen } from "./components/LoginScreen";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -781,6 +781,61 @@ export function App() {
     });
   }
 
+  async function handleSetTaskParent(task: TaskItem, newParentId: number | null) {
+    const oldParentId = task.parent_task_id ?? null;
+    if (oldParentId === newParentId) return;
+    const prevTasks = allTasks;
+    const prevDrawer = drawer;
+    const newParent =
+      newParentId !== null ? allTasks.find((t) => t.id === newParentId) : undefined;
+
+    const applyParent = (targetParentId: number | null) => {
+      setAllTasks((cur) => {
+        const next = reparentTaskList(cur, task.id, targetParentId);
+        saveSnapshot({ tasks: next });
+        const updatedTask = next.find((t) => t.id === task.id);
+        if (updatedTask) {
+          setDrawer((curDrawer) =>
+            curDrawer?.kind === "task" && curDrawer.task.id === task.id
+              ? { kind: "task", task: updatedTask }
+              : curDrawer,
+          );
+        }
+        return next;
+      });
+    };
+
+    applyParent(newParentId);
+    try {
+      await api.setTaskParent(task.id, newParentId);
+      const undoId = undoHistory.push({
+        label: newParent
+          ? `Nest "${task.title}" under "${newParent.title}"`
+          : `Unnest "${task.title}"`,
+        undo: async () => {
+          applyParent(oldParentId);
+          await api.setTaskParent(task.id, oldParentId);
+        },
+        redo: async () => {
+          applyParent(newParentId);
+          await api.setTaskParent(task.id, newParentId);
+        },
+      });
+      if (newParent) {
+        const flatHint =
+          settings.task_view_mode === "flat" ? " (switch to Tree to indent)" : "";
+        notify(`Nested under "${newParent.title}"${flatHint}`, undoId);
+      } else {
+        notify(`Moved "${task.title}" to top-level`, undoId);
+      }
+    } catch (err) {
+      setAllTasks(prevTasks);
+      saveSnapshot({ tasks: prevTasks });
+      setDrawer(prevDrawer);
+      notify(err instanceof Error ? err.message : "Failed to update parent task");
+    }
+  }
+
   async function handleExternalTaskDrop(taskId: number, startIso: string) {
     const task = allTasks.find((t) => t.id === taskId);
     const duration =
@@ -828,6 +883,7 @@ export function App() {
                   description: updates.description ?? item.description,
                   location: updates.location ?? item.location,
                   notes_md: updates.notes_md ?? item.notes_md,
+                  reminder_minutes: updates.reminder_minutes ?? item.reminder_minutes,
                   rrule: updates.rrule ?? item.rrule,
                   is_recurring: updates.rrule !== undefined ? Boolean(updates.rrule) : item.is_recurring,
                 }
@@ -1262,6 +1318,7 @@ export function App() {
               setContextMenu({ kind: "label", label, x, y })
             }
             onTaskDragChange={setDraggingTask}
+            onSetTaskParent={handleSetTaskParent}
             onMoveTaskBucket={(task, bucket, prevBucketId) => {
               undoHistory.push({
                 label: `Move "${task.title}" to ${bucket.title}`,
@@ -1309,6 +1366,7 @@ export function App() {
             onTaskContextMenu={(task, x, y) => setContextMenu({ kind: "task", task, x, y })}
             onTaskDragChange={setDraggingTask}
             onTaskDragDelete={handleRequestDeleteTask}
+            onSetTaskParent={handleSetTaskParent}
           />
 
           <CalendarView
@@ -1498,6 +1556,7 @@ export function App() {
                       repeat_after: updates.repeat_after,
                       repeat_mode: updates.repeat_mode,
                       estimate_minutes: updates.estimate_minutes || null,
+                      reminders: updates.reminders,
                     },
                     () => api.updateTask(task.id, updates),
                     "Task saved",
@@ -1507,6 +1566,7 @@ export function App() {
                   const target = allTasks.find((t) => t.id === taskId);
                   if (target) setDrawer({ kind: "task", task: target });
                 }}
+                onSetTaskParent={handleSetTaskParent}
                 onScheduleTaskQuick={handleScheduleTaskQuick}
                 onRequestDeleteTask={handleRequestDeleteTask}
               />
@@ -1631,6 +1691,15 @@ export function App() {
               label: "Schedule on calendar",
               onSelect: () => void handleScheduleTaskQuick(contextMenu.task),
             },
+            ...(contextMenu.task.parent_task_id
+              ? [
+                  {
+                    id: "unnest",
+                    label: "Make top-level task",
+                    onSelect: () => void handleSetTaskParent(contextMenu.task, null),
+                  },
+                ]
+              : []),
             {
               id: "del",
               label: "Delete task",

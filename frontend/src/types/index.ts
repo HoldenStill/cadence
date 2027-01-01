@@ -101,6 +101,7 @@ export interface CalendarEventItem {
   color_hex: string | null;
   icon: string | null;
   notes_md: string | null;
+  reminder_minutes?: number[];
   linked_tasks: LinkedTaskSummary[];
   completion_state: CompletionState;
   linked_done_count: number;
@@ -128,6 +129,12 @@ export interface SubtaskItem {
   title: string;
   done: boolean;
   project_id: number;
+}
+
+export interface TaskReminder {
+  reminder?: string | null;
+  relative_period: number;
+  relative_to?: "due_date" | "start_date" | "end_date" | null;
 }
 
 export interface BucketItem {
@@ -158,6 +165,7 @@ export interface TaskItem {
   labels: string[];
   label_items: LabelItem[];
   subtasks: SubtaskItem[];
+  reminders?: TaskReminder[];
   linked_events: LinkedEventSummary[];
 }
 
@@ -247,4 +255,24 @@ export const ESTIMATE_PRESETS = [
   { label: "2h", minutes: 120 },
   { label: "3h", minutes: 180 },
   { label: "4h", minutes: 240 },
+] as const;
+
+export const EVENT_REMINDER_PRESETS = [
+  { label: "At start", minutes: 0 },
+  { label: "5 min before", minutes: 5 },
+  { label: "10 min before", minutes: 10 },
+  { label: "15 min before", minutes: 15 },
+  { label: "30 min before", minutes: 30 },
+  { label: "1 hr before", minutes: 60 },
+  { label: "2 hr before", minutes: 120 },
+  { label: "1 day before", minutes: 1440 },
+] as const;
+
+export const TASK_REMINDER_PRESETS = [
+  { label: "At due time", seconds: 0 },
+  { label: "10 min before", seconds: -600 },
+  { label: "30 min before", seconds: -1800 },
+  { label: "1 hr before", seconds: -3600 },
+  { label: "1 day before", seconds: -86400 },
+  { label: "1 week before", seconds: -604800 },
 ] as const;
