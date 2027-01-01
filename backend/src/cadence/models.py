@@ -15,6 +15,15 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    current_password: str
+
+
 class CalendarInfo(BaseModel):
     id: str
     url: str
@@ -163,6 +172,9 @@ class SubtaskOut(BaseModel):
 
 class SubtaskCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
+    project_id: int | None = None
+    hex_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    due_date: str | None = None
 
 
 class TaskParentUpdate(BaseModel):
@@ -179,6 +191,15 @@ class BucketOut(BaseModel):
 
 class BucketCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=80)
+
+
+class BucketUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    position: float | None = None
+
+
+class BucketReorderRequest(BaseModel):
+    task_ids: list[int] = Field(..., min_length=1)
 
 
 class TaskReminder(BaseModel):
@@ -241,6 +262,7 @@ class TaskUpdate(BaseModel):
     bucket_id: int | None = None
     estimate_minutes: int | None = Field(default=None, ge=0, le=1440)
     reminders: list[TaskReminder] | None = None
+    cascade_subtasks_project: bool = False
 
 
 class LinkCreate(BaseModel):
@@ -285,6 +307,10 @@ class SettingsPayload(BaseModel):
     task_view_mode: Literal["tree", "flat"] | None = None
     hidden_calendars: list[str] | None = None
     sync_interval_seconds: Literal[0, 15, 30, 45, 60, 300, 900] | None = None
+    grid_start_hour: int | None = Field(default=None, ge=0, le=23)
+    ui_density: Literal["comfortable", "compact"] | None = None
+    web_notifications_enabled: bool | None = None
+    default_event_lead_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 SharePrivacy = Literal["full", "busy"]

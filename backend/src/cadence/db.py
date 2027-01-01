@@ -646,3 +646,7 @@ class OverlayDB:
                     (k, json.dumps(v)),
                 )
         return self.get_all_settings()
+
+    def delete_setting(self, key: str) -> None:
+        with self.connection() as conn:
+            conn.execute("DELETE FROM ui_settings WHERE key = ?", (key,))

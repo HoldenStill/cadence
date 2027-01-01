@@ -329,6 +329,54 @@ class VikunjaClient:
             "is_done_bucket": False,
         }
 
+    async def update_project_bucket(
+        self,
+        project_id: int,
+        bucket_id: int,
+        *,
+        title: str | None = None,
+        position: float | None = None,
+    ) -> dict[str, Any]:
+        view = await self.get_kanban_view(project_id)
+        if not view:
+            raise ValueError(f"Project {project_id} has no Kanban view")
+        view_id = int(view["id"])
+        done_bucket_id = int(view.get("done_bucket_id") or 0)
+        payload: dict[str, Any] = {}
+        if title is not None:
+            payload["title"] = title
+        if position is not None:
+            payload["position"] = position
+        resp = await self._get_client().post(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets/{bucket_id}",
+            json=payload,
+        )
+        resp.raise_for_status()
+        b = resp.json()
+        return {
+            "id": int(b["id"]),
+            "title": b.get("title", ""),
+            "position": float(b.get("position", 0) or 0),
+            "project_view_id": view_id,
+            "is_done_bucket": int(b["id"]) == done_bucket_id,
+        }
+
+    async def delete_project_bucket(self, project_id: int, bucket_id: int) -> bool:
+        view = await self.get_kanban_view(project_id)
+        if not view:
+            raise ValueError(f"Project {project_id} has no Kanban view")
+        buckets = await self.list_project_buckets(project_id)
+        if len(buckets) <= 1:
+            raise ValueError("Cannot delete the last remaining column")
+        view_id = int(view["id"])
+        resp = await self._get_client().delete(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/buckets/{bucket_id}"
+        )
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True
+
     async def move_task_to_bucket(
         self,
         project_id: int,
@@ -343,27 +391,93 @@ class VikunjaClient:
         if resp.status_code not in (200, 201, 204):
             resp.raise_for_status()
 
+    async def reorder_bucket_tasks(
+        self,
+        project_id: int,
+        bucket_id: int,
+        task_ids: list[int],
+    ) -> dict[str, list[int]]:
+        view = await self.get_kanban_view(project_id)
+        if not view:
+            raise ValueError(f"Project {project_id} has no Kanban view")
+        view_id = int(view["id"])
+        client = self._get_client()
+        vt_resp = await client.get(
+            f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
+            params={"per_page": 200},
+        )
+        vt_resp.raise_for_status()
+        already_in_bucket: set[int] = set()
+        max_pos = 0.0
+        for b in vt_resp.json() or []:
+            if not isinstance(b, dict):
+                continue
+            for t in b.get("tasks") or []:
+                if not isinstance(t, dict) or not t.get("id"):
+                    continue
+                if int(b.get("id", 0)) == bucket_id:
+                    already_in_bucket.add(int(t["id"]))
+                pos_val = float(t.get("position") or 0)
+                if pos_val > max_pos and pos_val < 1e8:
+                    max_pos = pos_val
+
+        for tid in task_ids:
+            if tid not in already_in_bucket:
+                await client.post(
+                    f"{self.base_url}/projects/{project_id}/views/{view_id}"
+                    f"/buckets/{bucket_id}/tasks",
+                    json={"task_id": tid},
+                )
+        # Assign fresh strictly-increasing positions above existing positions so Vikunja
+        # never triggers a position-collision re-normalization when swapping two cards.
+        base = max_pos + 1000.0
+        for idx, tid in enumerate(task_ids):
+            pos_resp = await client.post(
+                f"{self.base_url}/tasks/{tid}/position",
+                json={"position": base + float((idx + 1) * 1000), "project_view_id": view_id},
+            )
+            pos_resp.raise_for_status()
+        return await self.get_kanban_bucket_map(project_id)
+
     async def get_kanban_bucket_map(self, project_id: int) -> dict[str, list[int]]:
-        """Return {bucket_id_str: [task_id, ...]} from Vikunja's real Kanban view endpoint."""
+        """Return {bucket_id_str: [task_id, ...]} preserving Vikunja bucket order."""
         view = await self.get_kanban_view(project_id)
         if not view:
             return {}
         view_id = int(view["id"])
-        resp = await self._get_client().get(
-            f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
-            params={"per_page": 200},
-        )
-        resp.raise_for_status()
-        buckets = resp.json() or []
         result: dict[str, list[int]] = {}
-        if isinstance(buckets, list):
+        page = 1
+        while page <= 50:
+            resp = await self._get_client().get(
+                f"{self.base_url}/projects/{project_id}/views/{view_id}/tasks",
+                params={"per_page": 200, "page": page},
+            )
+            resp.raise_for_status()
+            buckets = resp.json() or []
+            if not isinstance(buckets, list) or not buckets:
+                break
+            any_tasks = False
             for b in buckets:
                 if not isinstance(b, dict) or not b.get("id"):
                     continue
+                b_key = str(int(b["id"]))
                 b_tasks = b.get("tasks") or []
-                result[str(int(b["id"]))] = [
-                    int(t["id"]) for t in b_tasks if isinstance(t, dict) and t.get("id")
-                ]
+                existing = result.setdefault(b_key, [])
+                seen = set(existing)
+                for t in b_tasks:
+                    if isinstance(t, dict) and t.get("id"):
+                        tid = int(t["id"])
+                        if tid not in seen:
+                            existing.append(tid)
+                            seen.add(tid)
+                            any_tasks = True
+            total_pages_hdr = resp.headers.get("x-pagination-total-pages")
+            if total_pages_hdr and total_pages_hdr.isdigit():
+                if page >= int(total_pages_hdr):
+                    break
+            elif not any_tasks:
+                break
+            page += 1
         return result
 
     # ------------------------------------------------------------------
@@ -501,16 +615,24 @@ class VikunjaClient:
                 return refetched
         return created
 
-    async def create_subtask(self, parent_task_id: int, title: str) -> dict[str, Any]:
+    async def create_subtask(
+        self,
+        parent_task_id: int,
+        title: str,
+        *,
+        project_id: int | None = None,
+        hex_color: str | None = None,
+        due_date: str | None = None,
+    ) -> dict[str, Any]:
         parent = await self.get_task(parent_task_id)
         if not parent:
             raise FileNotFoundError(f"Parent task {parent_task_id} not found")
-        # Auto-inherit parent's project, color, and due date (all overridable afterwards)
+        # Auto-inherit parent's project, color, and due date (with optional unsaved UI overrides)
         child = await self.create_task(
             title=title,
-            project_id=parent["project_id"],
-            hex_color=parent.get("hex_color"),
-            due_date=parent.get("due_date"),
+            project_id=project_id if project_id is not None else parent["project_id"],
+            hex_color=hex_color if hex_color is not None else parent.get("hex_color"),
+            due_date=due_date if due_date is not None else parent.get("due_date"),
         )
         resp = await self._get_client().put(
             f"{self.base_url}/tasks/{parent_task_id}/relations",
@@ -579,7 +701,29 @@ class VikunjaClient:
         bucket_id: int | None = None,
         reminders: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
+        # Vikunja v1/v2 POST /tasks/{id} zeroes omitted fields (hex_color, repeat_after,
+        # due_date, reminders) in 2.9.1, so always merge updates onto the current raw task.
+        client = self._get_client()
+        existing_resp = await client.get(f"{self.base_url}/tasks/{task_id}")
+        existing_resp.raise_for_status()
+        raw_existing = existing_resp.json()
+        payload: dict[str, Any] = {
+            "title": raw_existing.get("title", ""),
+            "description": raw_existing.get("description") or "",
+            "done": bool(raw_existing.get("done", False)),
+            "project_id": int(raw_existing.get("project_id", 1)),
+            "priority": int(raw_existing.get("priority", 0)),
+            "due_date": raw_existing.get("due_date") or "0001-01-01T00:00:00Z",
+            "start_date": raw_existing.get("start_date") or "0001-01-01T00:00:00Z",
+            "end_date": raw_existing.get("end_date") or "0001-01-01T00:00:00Z",
+            "hex_color": (raw_existing.get("hex_color") or "").lstrip("#"),
+            "is_favorite": bool(raw_existing.get("is_favorite", False)),
+            "repeat_after": int(raw_existing.get("repeat_after", 0) or 0),
+            "repeat_mode": int(raw_existing.get("repeat_mode", 0) or 0),
+            "percent_done": raw_existing.get("percent_done", 0),
+            "bucket_id": int(raw_existing.get("bucket_id", 0) or 0),
+            "reminders": raw_existing.get("reminders") or [],
+        }
         if title is not None:
             payload["title"] = title
         if description is not None:
@@ -608,7 +752,7 @@ class VikunjaClient:
             payload["reminders"] = _format_reminders_for_vikunja(reminders)
 
         # Vikunja v1 API uses POST to UPDATE
-        resp = await self._get_client().post(f"{self.base_url}/tasks/{task_id}", json=payload)
+        resp = await client.post(f"{self.base_url}/tasks/{task_id}", json=payload)
         resp.raise_for_status()
         return _map_task(resp.json())
 

@@ -10,6 +10,8 @@ from cadence.deps import get_db, get_sync, get_vikunja
 from cadence.models import (
     BucketCreate,
     BucketOut,
+    BucketReorderRequest,
+    BucketUpdate,
     LabelCreate,
     LabelOut,
     LabelUpdate,
@@ -98,6 +100,51 @@ async def create_project_bucket(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.patch("/projects/{project_id}/buckets/{bucket_id}", response_model=BucketOut)
+async def update_project_bucket(
+    project_id: int,
+    bucket_id: int,
+    payload: BucketUpdate,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    try:
+        return await vikunja.update_project_bucket(
+            project_id,
+            bucket_id,
+            **payload.model_dump(exclude_unset=True),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/projects/{project_id}/buckets/{bucket_id}")
+async def delete_project_bucket(
+    project_id: int,
+    bucket_id: int,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    try:
+        deleted = await vikunja.delete_project_bucket(project_id, bucket_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Bucket {bucket_id} not found")
+    return {"deleted": True, "bucket_id": bucket_id}
+
+
+@router.post("/projects/{project_id}/buckets/{bucket_id}/reorder")
+async def reorder_bucket_tasks(
+    project_id: int,
+    bucket_id: int,
+    payload: BucketReorderRequest,
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    try:
+        return await vikunja.reorder_bucket_tasks(project_id, bucket_id, payload.task_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ------------------------------------------------------------------
 # Labels
 # ------------------------------------------------------------------
@@ -170,6 +217,7 @@ async def update_task(
     data = payload.model_dump(exclude_unset=True)
     has_est = "estimate_minutes" in data
     est = data.pop("estimate_minutes", None)
+    cascade_subtasks = bool(data.pop("cascade_subtasks_project", False))
 
     bucket_id = data.pop("bucket_id", None)
     if data:
@@ -178,6 +226,23 @@ async def update_task(
         updated = await vikunja.get_task(task_id)
         if not updated:
             raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if cascade_subtasks and "project_id" in data and data["project_id"] is not None:
+        target_pid = int(data["project_id"])
+        all_tasks = await sync.list_enriched_tasks(include_done=True)
+        by_parent: dict[int, list[int]] = {}
+        for t in all_tasks:
+            if t.get("parent_task_id") is not None:
+                by_parent.setdefault(int(t["parent_task_id"]), []).append(int(t["id"]))
+        stack = list(by_parent.get(task_id, []))
+        seen: set[int] = {task_id}
+        while stack:
+            cid = stack.pop()
+            if cid in seen:
+                continue
+            seen.add(cid)
+            await vikunja.update_task(cid, project_id=target_pid)
+            stack.extend(by_parent.get(cid, []))
 
     if has_est:
         db.upsert_task_metadata(task_id, estimate_minutes=est or None)
@@ -315,7 +380,13 @@ async def create_subtask(
     vikunja: VikunjaClient = Depends(get_vikunja),
 ):
     try:
-        return await vikunja.create_subtask(task_id, payload.title)
+        return await vikunja.create_subtask(
+            task_id,
+            payload.title,
+            project_id=payload.project_id,
+            hex_color=payload.hex_color,
+            due_date=payload.due_date,
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

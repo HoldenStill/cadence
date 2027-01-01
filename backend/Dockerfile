@@ -39,6 +39,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     chown -R cadence:cadence /app /data
 
 COPY --from=frontend-build --chown=cadence:cadence /build/frontend/dist /app/static
+COPY --from=frontend-build --chown=cadence:cadence /build/frontend/package.json /app/frontend/package.json
 
 USER cadence
 
