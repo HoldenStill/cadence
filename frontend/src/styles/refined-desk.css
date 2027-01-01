@@ -639,3 +639,347 @@
     font-size: 12px;
   }
 }
+
+/* =========================================================================
+   QA Remediation Layer — Responsive TopBar, Drawer, Swatches, Density & A11y
+   ========================================================================= */
+
+/* UI-01: Prevent TopBar overlap & clipping at 996px–1240px */
+.topbar-left {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.current-range-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-right {
+  flex-shrink: 0;
+}
+
+.topbar-more-views {
+  display: none;
+  position: relative;
+}
+
+.topbar-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 154px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--rd-hairline-strong);
+  background: var(--rd-surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--rd-shadow-float);
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.topbar-more-menu .context-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.topbar-more-menu .context-menu-item.is-selected {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+@media (min-width: 1400px) {
+  .up-next-chip {
+    max-width: 340px;
+  }
+}
+
+@media (max-width: 1240px) {
+  .topbar .up-next-chip {
+    max-width: 190px;
+  }
+}
+
+@media (max-width: 1199px) {
+  .topbar-views-segmented .view-tab-secondary {
+    display: none;
+  }
+  .topbar-more-views {
+    display: inline-flex;
+  }
+  .topbar .up-next-title {
+    max-width: 100px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .topbar .up-next-chip {
+    display: none;
+  }
+  .topbar-new-btn .hide-mobile {
+    display: none;
+  }
+  .topbar .brand-label {
+    display: none;
+  }
+}
+
+/* UI-02: Stacked Start/End in docked Event inspector + clean Week grid horizontal scroll */
+.inspector-drawer .field-row-stack {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.calendar-pane .fc-timeGridWeek-view {
+  overflow-x: auto;
+}
+
+.calendar-pane .fc-timeGridWeek-view .fc-col-header,
+.calendar-pane .fc-timeGridWeek-view .fc-timegrid-body,
+.calendar-pane .fc-timeGridWeek-view .fc-scrollgrid {
+  min-width: 620px;
+}
+
+.modal-backdrop {
+  z-index: 90;
+}
+
+/* UI-07: Prevent mid-date / mid-duration wraps in Calendar sidebar task cards */
+.task-meta {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.task-meta > span {
+  white-space: nowrap;
+}
+
+/* UI-08: Custom select chevron, subtle fade on Calendar list, aligned Inbox count, Kanban padding */
+.select-compact {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px;
+}
+
+.calendar-list {
+  scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  padding-bottom: 10px;
+}
+
+.calendar-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.row-action-slot {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kanban-board {
+  padding-right: 36px;
+}
+
+.kanban-add-col {
+  width: 248px;
+  min-width: 220px;
+  flex-shrink: 0;
+}
+
+.kanban-col-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.kanban-card {
+  position: relative;
+}
+
+.kanban-card.drop-line-before::before,
+.kanban-card.drop-line-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  pointer-events: none;
+}
+
+.kanban-card.drop-line-before::before {
+  top: -5px;
+}
+
+.kanban-card.drop-line-after::after {
+  bottom: -5px;
+}
+
+/* UI-06: Consistent swatch wrapping in context menu */
+.context-menu-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* UI-11: Password visibility toggle */
+.password-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-field-wrap .input {
+  padding-right: 38px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+}
+
+/* DISC-01: Subtle row action trigger */
+.row-menu-trigger {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.task-card:hover .row-menu-trigger,
+.task-card:focus-within .row-menu-trigger,
+.row-menu-trigger:focus-visible {
+  opacity: 0.78;
+}
+
+/* NL Quick Add live preview chips */
+.tasks-quick-bar-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.nl-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.nl-preview-chips-bar {
+  margin: -2px 24px 8px;
+}
+
+.nl-chip {
+  font-size: 11px;
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+}
+
+.nl-chip-dismiss {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Schedule Task Popover */
+.schedule-popover {
+  max-width: 420px;
+}
+
+.schedule-existing-warning {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, #d99a3b 45%, transparent);
+  background: color-mix(in srgb, #d99a3b 11%, transparent);
+}
+
+.schedule-existing-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* GAP-08: Compact UI density mode */
+:root[data-density="compact"] .task-row {
+  padding: 4px 9px;
+  gap: 6px;
+}
+
+:root[data-density="compact"] .task-card {
+  padding: 6px 8px;
+}
+
+:root[data-density="compact"] .kanban-card {
+  padding: 8px 9px;
+  gap: 5px;
+}
+
+:root[data-density="compact"] .calendar-row,
+:root[data-density="compact"] .nav-row {
+  padding: 4.5px 8px;
+}
+
+/* UI-09: Mobile 390px polish */
+@media (max-width: 768px) {
+  .tasks-toolbar .select-compact {
+    line-height: 1.25;
+    padding-top: 0;
+    padding-bottom: 0;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .tasks-toolbar .segmented {
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mobile-smart-chips {
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
+    padding-right: 26px;
+  }
+
+  .tasks-list-scroll {
+    padding-bottom: 124px;
+  }
+
+  .calendar-pane .fc-scroller::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .calendar-pane .fc-scroller::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  .nl-preview-chips-bar {
+    display: none;
+  }
+}

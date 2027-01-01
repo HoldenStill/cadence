@@ -5,7 +5,7 @@
  */
 
 export interface ParsedQuickAddChip {
-  key: "date" | "time" | "duration" | "priority" | "target" | "favorite";
+  key: "date" | "time" | "duration" | "priority" | "target" | "label" | "favorite";
   label: string;
 }
 
@@ -18,6 +18,7 @@ export interface ParsedQuickAddResult {
   priority?: number;
   projectId?: number;
   calendarId?: string;
+  labelIds?: number[];
   isFavorite?: boolean;
   chips: ParsedQuickAddChip[];
 }
@@ -105,6 +106,7 @@ export function parseQuickAdd(
   calendars: { id: string; name: string; read_only?: boolean }[],
   defaultEventDuration = 60,
   now: Date = new Date(),
+  labels: { id: number; title: string }[] = [],
 ): ParsedQuickAddResult {
   let working = ` ${input} `;
   const chips: ParsedQuickAddChip[] = [];
@@ -116,6 +118,7 @@ export function parseQuickAdd(
   let priority: number | undefined;
   let projectId: number | undefined;
   let calendarId: string | undefined;
+  const labelIds: number[] = [];
   let isFavorite: boolean | undefined;
 
   const stripMatch = (re: RegExp, onMatch: (m: RegExpMatchArray) => boolean) => {
@@ -177,6 +180,27 @@ export function parseQuickAdd(
     chips.push({ key: "target", label: `#${cal.name}` });
     return true;
   });
+
+  // 4b. Task labels (@label or @"multi word") — supports multiple @tags
+  if (kind === "task" && labels.length > 0) {
+    let safety = 0;
+    while (safety++ < 8) {
+      const matched = stripMatch(/(?:^|\s)@(?:"([^"]+)"|([A-Za-z0-9_-]+))(?=\s|$)/, (m) => {
+        const rawLbl = (m[1] || m[2]).trim().toLowerCase();
+        if (!rawLbl) return false;
+        const hit =
+          labels.find((l) => l.title.toLowerCase() === rawLbl) ||
+          labels.find((l) => l.title.toLowerCase().startsWith(rawLbl));
+        if (!hit) return false;
+        if (!labelIds.includes(hit.id)) {
+          labelIds.push(hit.id);
+          chips.push({ key: "label", label: `@${hit.title}` });
+        }
+        return true;
+      });
+      if (!matched) break;
+    }
+  }
 
   // 5. Dates: ISO, M/D(/YYYY), "in N days", today/tomorrow, weekdays
   if (
@@ -317,6 +341,7 @@ export function parseQuickAdd(
     priority,
     projectId,
     calendarId,
+    labelIds: labelIds.length > 0 ? labelIds : undefined,
     isFavorite,
     chips,
   };

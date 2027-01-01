@@ -14,7 +14,7 @@ export type SmartListKey =
   | "overdue"
   | "favorites"
   | "completed";
-export type TaskSortKey = "due_date" | "priority" | "title" | "created";
+export type TaskSortKey = "manual" | "due_date" | "priority" | "title" | "created";
 export type TaskGroupKey = "none" | "project" | "priority" | "due_date";
 export type RecurrenceScope = "all" | "single" | "following";
 export type LinkType = "time_block" | "deadline" | "related";
@@ -189,6 +189,35 @@ export interface UISettings {
   task_view_mode: "tree" | "flat";
   hidden_calendars: string[];
   sync_interval_seconds: number;
+  grid_start_hour: number;
+  ui_density: "comfortable" | "compact";
+  web_notifications_enabled: boolean;
+  default_event_lead_minutes: number;
+}
+
+export const FALLBACK_TIMEZONES = [
+  "America/Chicago",
+  "America/New_York",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Phoenix",
+  "UTC",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Tokyo",
+];
+
+export function getSupportedTimezones(): string[] {
+  try {
+    const intl = Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+    const list = intl.supportedValuesOf?.("timeZone");
+    if (list && list.length > 0) {
+      return list.includes("UTC") ? list : ["UTC", ...list];
+    }
+  } catch {
+    // ignore unsupported environments
+  }
+  return FALLBACK_TIMEZONES;
 }
 
 export const THEME_PRESETS: {

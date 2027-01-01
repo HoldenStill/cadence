@@ -21,12 +21,17 @@ function getReadableOnAccent(hex: string): string {
   return lum > 0.5 ? "#0f172a" : "#ffffff";
 }
 
-export function applyThemeSettings(settings: Pick<UISettings, "theme" | "theme_preset" | "custom_accent" | "motion_mode">): void {
+export function applyThemeSettings(
+  settings: Pick<UISettings, "theme" | "theme_preset" | "custom_accent" | "motion_mode"> & {
+    ui_density?: "comfortable" | "compact";
+  },
+): void {
   const root = document.documentElement;
   const preset: ThemePreset = settings.theme_preset || "slate";
   root.dataset.theme = settings.theme;
   root.dataset.preset = preset;
   root.dataset.motion = settings.motion_mode || "system";
+  root.dataset.density = settings.ui_density || "comfortable";
 
   const accent = (settings.custom_accent || "").trim();
   if (hexToRgb(accent)) {

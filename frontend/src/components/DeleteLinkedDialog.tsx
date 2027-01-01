@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { X } from "lucide-react";
+import { useModalA11y } from "../utils/modalA11y";
 
 interface DeleteLinkedDialogProps {
   kind: "event" | "task";
@@ -15,12 +17,21 @@ export function DeleteLinkedDialog({
   onConfirm,
   onClose,
 }: DeleteLinkedDialogProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalA11y(true, modalRef, onClose);
   const isEvent = kind === "event";
   const noun = isEvent ? (linkedCount === 1 ? "task" : "tasks") : linkedCount === 1 ? "event" : "events";
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Delete linked item">
+      <div
+        ref={modalRef}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Delete linked item"
+      >
         <div className="modal-header">
           <span>Delete {kind}</span>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">

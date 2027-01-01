@@ -145,13 +145,32 @@ async function offlineWrite<T>(opts: {
 }
 
 export const api = {
-  session: () => req<{ authenticated: boolean; auth_bypass: boolean }>("/api/auth/session"),
+  session: () =>
+    req<{
+      authenticated: boolean;
+      auth_bypass: boolean;
+      password_source?: "custom" | "env";
+    }>("/api/auth/session"),
   login: (password: string) =>
-    req<{ authenticated: boolean }>("/api/auth/login", {
+    req<{ authenticated: boolean; password_source?: "custom" | "env" }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ password }),
     }),
+  changePassword: (current_password: string, new_password: string) =>
+    req<{ changed: boolean; password_source: "custom" }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  resetPasswordOverride: (current_password: string) =>
+    req<{ reset: boolean; password_source: "env" }>("/api/auth/password-override", {
+      method: "DELETE",
+      body: JSON.stringify({ current_password }),
+    }),
   logout: () => req<{ authenticated: boolean }>("/api/auth/logout", { method: "POST" }),
+  getVersion: () => req<{ version: string }>("/api/version"),
+  exportBackupUrl: "/api/export/backup",
+  exportCalendarIcsUrl: (calendarId: string) =>
+    `/api/export/calendar/${encodeURIComponent(calendarId)}.ics`,
 
   forceSync: () =>
     req<{
@@ -294,6 +313,7 @@ export const api = {
     color_hex?: string | null;
     description?: string | null;
     location?: string | null;
+    notes_md?: string | null;
     reminder_minutes?: number[];
   }) => {
     const tempUid = nextTempUid("offline-ev");
@@ -322,7 +342,7 @@ export const api = {
           is_exception: false,
           color_hex: payload.color_hex ?? null,
           icon: null,
-          notes_md: null,
+          notes_md: payload.notes_md ?? null,
           reminder_minutes: payload.reminder_minutes ?? [],
           linked_tasks: [],
           completion_state: "none",
@@ -540,6 +560,41 @@ export const api = {
       },
     });
   },
+  updateProjectBucket: (
+    projectId: number,
+    bucketId: number,
+    payload: { title?: string; position?: number },
+  ) =>
+    req<BucketItem>(`/api/projects/${projectId}/buckets/${bucketId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteProjectBucket: (projectId: number, bucketId: number) =>
+    req<{ deleted: boolean; bucket_id: number }>(
+      `/api/projects/${projectId}/buckets/${bucketId}`,
+      { method: "DELETE" },
+    ),
+  reorderBucketTasks: (projectId: number, bucketId: number, taskIds: number[]) =>
+    req<Record<string, number[]>>(
+      `/api/projects/${projectId}/buckets/${bucketId}/reorder`,
+      { method: "POST", body: JSON.stringify({ task_ids: taskIds }) },
+    ),
+  findFreeSlots: (opts: {
+    date: string;
+    duration_minutes: number;
+    working_hours_start: string;
+    working_hours_end: string;
+  }) => {
+    const params = new URLSearchParams({
+      date: opts.date,
+      duration_minutes: String(opts.duration_minutes),
+      working_hours_start: opts.working_hours_start,
+      working_hours_end: opts.working_hours_end,
+    });
+    return req<{ start: string; end: string; duration_minutes: number }[]>(
+      `/api/events/free-slots?${params.toString()}`,
+    );
+  },
 
   // Labels
   listLabels: () => cachedRead<LabelItem[]>("/api/labels", "labels", []),
@@ -682,6 +737,7 @@ export const api = {
       bucket_id?: number;
       estimate_minutes?: number;
       reminders?: TaskReminder[];
+      cascade_subtasks_project?: boolean;
     },
   ) =>
     offlineWrite<TaskItem>({
@@ -739,12 +795,16 @@ export const api = {
         return updated;
       },
     }),
-  createSubtask: (parentTaskId: number, title: string) => {
+  createSubtask: (
+    parentTaskId: number,
+    title: string,
+    overrides?: { project_id?: number; hex_color?: string; due_date?: string },
+  ) => {
     const tempId = nextTempIntId();
     return offlineWrite<SubtaskItem>({
       method: "POST",
       path: `/api/tasks/${parentTaskId}/subtasks`,
-      body: { title },
+      body: { title, ...(overrides || {}) },
       opType: "create_subtask",
       entityTempId: String(tempId),
       entityType: "task",
@@ -755,7 +815,7 @@ export const api = {
           id: tempId,
           title,
           done: false,
-          project_id: parent?.project_id ?? 1,
+          project_id: overrides?.project_id ?? parent?.project_id ?? 1,
         };
         if (parent) {
           await desktop.cacheUpsertTask(

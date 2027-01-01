@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, CheckSquare, Clock, MapPin, Star, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { CalendarInfo, ProjectInfo } from "../types";
+import type { CalendarInfo, LabelItem, ProjectInfo } from "../types";
 import { EVENT_PALETTE, PRIORITY_LABELS } from "../types";
 import { parseQuickAdd } from "../utils/nlpQuickAdd";
 import { toLocalDateTimeInput } from "../utils/rrule";
@@ -13,6 +13,7 @@ interface QuickAddSheetProps {
   initialKind: QuickAddKind;
   calendars: CalendarInfo[];
   projects: ProjectInfo[];
+  labels?: LabelItem[];
   defaultCalendarId?: string;
   defaultProjectId?: number | null;
   defaultEventDuration?: number;
@@ -24,6 +25,7 @@ interface QuickAddSheetProps {
     priority: number;
     is_favorite: boolean;
     estimate_minutes: number | null;
+    label_ids?: number[];
   }) => Promise<void>;
   onCreateEvent: (payload: {
     title: string;
@@ -57,6 +59,7 @@ export function QuickAddSheet({
   initialKind,
   calendars,
   projects,
+  labels = [],
   defaultCalendarId,
   defaultProjectId,
   defaultEventDuration = 60,
@@ -97,9 +100,17 @@ export function QuickAddSheet({
   const parsedNlp = useMemo(() => {
     const raw = kind === "task" ? taskTitle : eventTitle;
     if (!raw.trim() || nlpDismissed) return null;
-    const res = parseQuickAdd(raw, kind, projects, writableCalendars, defaultEventDuration);
+    const res = parseQuickAdd(
+      raw,
+      kind,
+      projects,
+      writableCalendars,
+      defaultEventDuration,
+      new Date(),
+      labels,
+    );
     return res.chips.length > 0 && res.cleanTitle.length > 0 ? res : null;
-  }, [kind, taskTitle, eventTitle, nlpDismissed, projects, writableCalendars, defaultEventDuration]);
+  }, [kind, taskTitle, eventTitle, nlpDismissed, projects, writableCalendars, defaultEventDuration, labels]);
 
   const todayYmd = useMemo(() => formatDateYmd(new Date()), []);
   const tomorrowYmd = useMemo(() => {
@@ -173,6 +184,7 @@ export function QuickAddSheet({
           priority: resolvedPriority,
           is_favorite: resolvedFav,
           estimate_minutes: resolvedEstimate,
+          label_ids: parsedNlp?.labelIds,
         });
       } else {
         const trimmed = (parsedNlp?.cleanTitle || eventTitle).trim();
@@ -292,7 +304,7 @@ export function QuickAddSheet({
                     ref={titleInputRef}
                     type="text"
                     className="input input-full quick-add-title-input"
-                    placeholder="What needs to be done? (e.g. tomorrow !high ~30m #Inbox)"
+                    placeholder="Add task (e.g. tomorrow !high @tag)"
                     value={taskTitle}
                     onChange={(e) => {
                       setTaskTitle(e.target.value);

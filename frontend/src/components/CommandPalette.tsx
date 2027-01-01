@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CalendarDays, CheckSquare, Search, X, Zap } from "lucide-react";
 import type { AppMode, CalendarEventItem, CalendarViewMode, TaskItem } from "../types";
+import { matchesFuzzy } from "../utils/fuzzy";
+import { useModalA11y } from "../utils/modalA11y";
 
 export interface CommandPaletteAction {
   type: string;
@@ -32,8 +34,10 @@ export function CommandPalette({
   onClose,
   onAction,
 }: CommandPaletteProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalA11y(variant === "modal", modalRef, onClose);
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
 
   const { actionItems, taskItems, eventItems } = useMemo(() => {
     const base: SearchEntry[] = [
@@ -47,24 +51,28 @@ export function CommandPalette({
       { id: "month", label: "Switch to Month view", hint: "M", run: () => onAction({ type: "view", view: "dayGridMonth" }) },
       { id: "agenda", label: "Switch to Agenda view", hint: "A", run: () => onAction({ type: "view", view: "agenda" }) },
       { id: "theme", label: "Toggle dark / light theme", hint: "", run: () => onAction({ type: "theme" }) },
+      { id: "shortcuts", label: "Keyboard shortcuts & gestures", hint: "?", run: () => onAction({ type: "shortcuts" }) },
       { id: "settings", label: "Open Settings", hint: "", run: () => onAction({ type: "mode", mode: "settings" }) },
+      { id: "logout", label: "Sign out", hint: "", run: () => onAction({ type: "logout" }) },
     ];
 
     const matchedActions = q
-      ? base.filter((item) => item.label.toLowerCase().includes(q))
+      ? base
+          .map((item) => ({ item, score: matchesFuzzy(q, [item.label]) }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.item)
       : base;
 
-    // Filter ALL tasks/events BEFORE slicing so older items are never silently hidden
     const matchedTasks: SearchEntry[] = tasks
-      .filter(
-        (t) =>
-          !q ||
-          t.title.toLowerCase().includes(q) ||
-          (t.description || "").toLowerCase().includes(q) ||
-          t.labels.some((l) => l.toLowerCase().includes(q)),
-      )
-      .slice(0, q ? 30 : 12)
       .map((t) => ({
+        t,
+        score: q ? matchesFuzzy(q, [t.title, t.description, ...t.labels]) : 1,
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, q ? 30 : 12)
+      .map(({ t }) => ({
         id: `task-${t.id}`,
         label: t.title,
         hint: t.done ? "Done" : t.due_date ? t.due_date.slice(0, 10) : "",
@@ -72,15 +80,14 @@ export function CommandPalette({
       }));
 
     const matchedEvents: SearchEntry[] = events
-      .filter(
-        (e) =>
-          !q ||
-          e.title.toLowerCase().includes(q) ||
-          (e.location || "").toLowerCase().includes(q) ||
-          (e.description || "").toLowerCase().includes(q),
-      )
-      .slice(0, q ? 30 : 12)
       .map((e) => ({
+        e,
+        score: q ? matchesFuzzy(q, [e.title, e.location, e.description]) : 1,
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, q ? 30 : 12)
+      .map(({ e }) => ({
         id: `ev-${e.uid}-${e.start}`,
         label: e.title,
         hint: e.start.slice(0, 10),
@@ -170,7 +177,14 @@ export function CommandPalette({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Command palette">
+      <div
+        ref={modalRef}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+      >
         <div className="modal-header cmd-header">
           <input
             type="text"

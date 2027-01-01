@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Copy, Plus, RefreshCw, Share2, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -8,6 +8,8 @@ import type {
   SharePrivacy,
 } from "../types";
 import { EVENT_PALETTE } from "../types";
+import { useModalA11y } from "../utils/modalA11y";
+import { ColorSwatchRow } from "./ColorSwatchRow";
 
 interface ShareFeedsModalProps {
   calendars: CalendarInfo[];
@@ -16,7 +18,10 @@ interface ShareFeedsModalProps {
 }
 
 export function ShareFeedsModal({ calendars, onClose, notify }: ShareFeedsModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalA11y(true, modalRef, onClose);
   const [feeds, setFeeds] = useState<ShareFeedItem[]>([]);
+  const [confirmRotateId, setConfirmRotateId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [colorHex, setColorHex] = useState<string>(EVENT_PALETTE[0].hex);
@@ -91,9 +96,14 @@ export function ShareFeedsModal({ calendars, onClose, notify }: ShareFeedsModalP
   }
 
   async function handleRegenerate(feed: ShareFeedItem) {
-    const updated = await api.regenerateShare(feed.id);
-    setFeeds((prev) => prev.map((f) => (f.id === feed.id ? updated : f)));
-    notify("Subscription URL rotated (old link revoked)");
+    try {
+      const updated = await api.regenerateShare(feed.id);
+      setFeeds((prev) => prev.map((f) => (f.id === feed.id ? updated : f)));
+      setConfirmRotateId(null);
+      notify("Subscription URL rotated (old link revoked)");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to rotate URL");
+    }
   }
 
   async function handleDelete(feed: ShareFeedItem) {
@@ -105,10 +115,12 @@ export function ShareFeedsModal({ calendars, onClose, notify }: ShareFeedsModalP
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={modalRef}
         className="modal"
         style={{ maxWidth: 560 }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label="Shared calendar feeds"
       >
         <div className="modal-header">
@@ -196,11 +208,39 @@ export function ShareFeedsModal({ calendars, onClose, notify }: ShareFeedsModalP
                   type="button"
                   className="btn btn-icon"
                   title="Regenerate URL (revokes old link)"
-                  onClick={() => void handleRegenerate(feed)}
+                  aria-label={`Regenerate URL for ${feed.name}`}
+                  onClick={() =>
+                    setConfirmRotateId((cur) => (cur === feed.id ? null : feed.id))
+                  }
                 >
                   <RefreshCw size={13} />
                 </button>
               </div>
+              {confirmRotateId === feed.id && (
+                <div className="preview-box" style={{ borderColor: "var(--danger)", color: "var(--danger)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12 }}>
+                    Revoke the old link? Existing subscribers will stop syncing until updated.
+                  </span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 26, fontSize: 12 }}
+                      onClick={() => setConfirmRotateId(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      style={{ height: 26, fontSize: 12 }}
+                      onClick={() => void handleRegenerate(feed)}
+                    >
+                      Rotate URL
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {calendars.map((cal) => {
@@ -274,17 +314,7 @@ export function ShareFeedsModal({ calendars, onClose, notify }: ShareFeedsModalP
                 required
               />
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <div style={{ display: "flex", gap: 5 }}>
-                  {EVENT_PALETTE.slice(0, 6).map((c) => (
-                    <button
-                      key={c.hex}
-                      type="button"
-                      className={`swatch-btn ${colorHex === c.hex ? "selected" : ""}`}
-                      style={{ width: 20, height: 20, background: c.hex }}
-                      onClick={() => setColorHex(c.hex)}
-                    />
-                  ))}
-                </div>
+                <ColorSwatchRow selectedHex={colorHex} onSelect={setColorHex} size={20} />
                 <select
                   className="select-compact"
                   value={defaultPrivacy}

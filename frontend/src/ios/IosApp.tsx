@@ -61,6 +61,10 @@ const DEFAULT_SETTINGS: UISettings = {
   task_view_mode: "tree",
   hidden_calendars: [],
   sync_interval_seconds: 45,
+  grid_start_hour: 6,
+  ui_density: "comfortable",
+  web_notifications_enabled: false,
+  default_event_lead_minutes: 15,
 };
 
 export function IosApp() {

@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  Bell,
   Calendar,
   CheckSquare,
   Database,
+  Download,
   Keyboard,
+  Lock,
   Monitor,
   Palette,
   RefreshCw,
@@ -12,15 +15,18 @@ import {
   Trash2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { api } from "../api/client";
 import { isTauriRuntime } from "../desktop/bridge";
 import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import {
+  getSupportedTimezones,
   THEME_PRESETS,
   type CalendarInfo,
   type MotionMode,
   type ProjectInfo,
   type UISettings,
 } from "../types";
+import { canUseWebNotifications } from "../utils/webNotifications";
 
 export type SettingsTab = "appearance" | "calendar" | "tasks" | "data" | "desktop" | "shortcuts";
 
@@ -29,6 +35,7 @@ interface SettingsModalProps {
   calendars: CalendarInfo[];
   projects: ProjectInfo[];
   initialTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
   notify?: (msg: string) => void;
   onProfileSwitched?: () => void;
   onUpdate: (updates: Partial<UISettings>) => void;
@@ -40,25 +47,15 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const COMMON_TIMEZONES = [
-  "America/Chicago",
-  "America/New_York",
-  "America/Denver",
-  "America/Los_Angeles",
-  "America/Phoenix",
-  "UTC",
-  "Europe/London",
-  "Europe/Berlin",
-  "Asia/Tokyo",
-];
-
 const SHORTCUTS: [string, string][] = [
   ["1 / 2", "Switch between Calendar and Tasks"],
   ["D / 3 / W / M / A", "Day / 3-Day / Week / Month / Agenda view"],
   ["T", "Jump to Today"],
   ["[ / ]", "Previous / Next period"],
   ["N", "New event"],
-  ["Cmd / Ctrl + K", "Open command palette"],
+  ["Cmd / Ctrl + K", "Open command palette (fuzzy search)"],
+  ["Ctrl + Z / Y", "Undo / Redo"],
+  ["?", "Open shortcuts & gestures guide"],
   ["Esc", "Close inspector, menu, or modal"],
 ];
 
@@ -75,6 +72,7 @@ export function SettingsModal({
   calendars,
   projects,
   initialTab = "appearance",
+  onTabChange,
   notify = () => {},
   onProfileSwitched = () => {},
   onUpdate,
@@ -87,6 +85,28 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [syncing, setSyncing] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [passwordSource, setPasswordSource] = useState<"custom" | "env">("env");
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const timezones = useMemo(() => getSupportedTimezones(), []);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    void api.getVersion().then((r) => setAppVersion(r.version)).catch(() => {});
+    void api
+      .session()
+      .then((s) => {
+        if (s.password_source) setPasswordSource(s.password_source);
+      })
+      .catch(() => {});
+  }, []);
+
   const TABS = isTauriRuntime()
     ? [
         ...BASE_TABS.slice(0, 4),
@@ -95,12 +115,79 @@ export function SettingsModal({
       ]
     : BASE_TABS;
 
+  function selectTab(next: SettingsTab) {
+    setTab(next);
+    onTabChange?.(next);
+  }
+
   async function handleSync() {
     setSyncing(true);
     try {
       await onSyncNow();
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function handleToggleWebNotifications(checked: boolean) {
+    if (!canUseWebNotifications()) {
+      notify("Browser notifications are not supported in this browser");
+      return;
+    }
+    if (checked && Notification.permission !== "granted") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        notify("Notification permission was denied");
+        return;
+      }
+    }
+    onUpdate({ web_notifications_enabled: checked });
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    if (!curPw) {
+      notify("Enter your current password");
+      return;
+    }
+    if (newPw.length < 8) {
+      notify("New password must be at least 8 characters");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      notify("New passwords do not match");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await api.changePassword(curPw, newPw);
+      setPasswordSource("custom");
+      setCurPw("");
+      setNewPw("");
+      setConfirmPw("");
+      notify("Password updated (overrides env default)");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to change password");
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  async function handleResetPassword() {
+    if (!curPw) {
+      notify("Enter your current custom password to reset");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await api.resetPasswordOverride(curPw);
+      setPasswordSource("env");
+      setCurPw("");
+      notify("Reverted to CADENCE_UI_PASSWORD env variable");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to reset password");
+    } finally {
+      setPwBusy(false);
     }
   }
 
@@ -115,7 +202,7 @@ export function SettingsModal({
               role="tab"
               aria-selected={tab === t.id}
               className={`settings-nav-item ${tab === t.id ? "active" : ""}`}
-              onClick={() => setTab(t.id)}
+              onClick={() => selectTab(t.id)}
             >
               {tab === t.id && (
                 <motion.span
@@ -182,6 +269,28 @@ export function SettingsModal({
                 </label>
               </div>
 
+              <label className="field">
+                <span className="field-label">Density</span>
+                <div className="segmented" style={{ maxWidth: 260 }}>
+                  <button
+                    type="button"
+                    style={{ flex: 1 }}
+                    className={(settings.ui_density || "comfortable") === "comfortable" ? "active" : ""}
+                    onClick={() => onUpdate({ ui_density: "comfortable" })}
+                  >
+                    Comfortable
+                  </button>
+                  <button
+                    type="button"
+                    style={{ flex: 1 }}
+                    className={settings.ui_density === "compact" ? "active" : ""}
+                    onClick={() => onUpdate({ ui_density: "compact" })}
+                  >
+                    Compact
+                  </button>
+                </div>
+              </label>
+
               <div className="field">
                 <span className="field-label">Color preset</span>
                 <div className="preset-grid">
@@ -193,7 +302,8 @@ export function SettingsModal({
                         key={preset.id}
                         type="button"
                         className={`preset-card ${selected ? "selected" : ""}`}
-                        onClick={() => onUpdate({ theme_preset: preset.id })}
+                        style={selected && settings.custom_accent ? { borderColor: swatch[2] } : undefined}
+                        onClick={() => onUpdate({ theme_preset: preset.id, custom_accent: "" })}
                       >
                         <div className="preset-swatches">
                           <span style={{ background: swatch[0] }} />
@@ -245,7 +355,10 @@ export function SettingsModal({
                   value={settings.timezone}
                   onChange={(e) => onUpdate({ timezone: e.target.value })}
                 >
-                  {COMMON_TIMEZONES.map((tz) => (
+                  {!timezones.includes(settings.timezone) && (
+                    <option value={settings.timezone}>{settings.timezone}</option>
+                  )}
+                  {timezones.map((tz) => (
                     <option key={tz} value={tz}>
                       {tz}
                     </option>
@@ -332,18 +445,71 @@ export function SettingsModal({
                   </select>
                 </label>
                 <label className="field">
-                  <span className="field-label">Default calendar</span>
+                  <span className="field-label">Grid initial scroll hour</span>
                   <select
                     className="select-compact"
-                    value={settings.default_calendar_id || ""}
-                    onChange={(e) => onUpdate({ default_calendar_id: e.target.value })}
+                    value={String(settings.grid_start_hour ?? 6)}
+                    onChange={(e) => onUpdate({ grid_start_hour: Number(e.target.value) })}
                   >
-                    <option value="">First available</option>
-                    {calendars.map((c) => (
+                    {Array.from({ length: 13 }, (_, h) => (
+                      <option key={h} value={String(h)}>
+                        {String(h).padStart(2, "0")}:00
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Default calendar</span>
+                <select
+                  className="select-compact"
+                  value={settings.default_calendar_id || ""}
+                  onChange={(e) => onUpdate({ default_calendar_id: e.target.value })}
+                >
+                  <option value="">First available</option>
+                  {calendars
+                    .filter((c) => !c.read_only)
+                    .map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
                     ))}
+                </select>
+              </label>
+
+              <div className="field" style={{ paddingTop: 6, borderTop: "1px solid var(--border-subtle)" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Bell size={12} /> Browser reminders
+                </span>
+                <label className="settings-toggle-row">
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>Web tab notifications</div>
+                    <div className="settings-hint">
+                      Fires while a Cadence tab is open. Background notifications require the native Desktop or iOS app.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.web_notifications_enabled)}
+                    onChange={(e) => void handleToggleWebNotifications(e.target.checked)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Default event reminder lead</span>
+                  <select
+                    className="select-compact"
+                    value={String(settings.default_event_lead_minutes ?? 15)}
+                    onChange={(e) =>
+                      onUpdate({ default_event_lead_minutes: Number(e.target.value) })
+                    }
+                  >
+                    <option value="0">At start</option>
+                    <option value="5">5 min before</option>
+                    <option value="10">10 min before</option>
+                    <option value="15">15 min before</option>
+                    <option value="30">30 min before</option>
+                    <option value="60">1 hour before</option>
                   </select>
                 </label>
               </div>
@@ -408,11 +574,22 @@ export function SettingsModal({
               </label>
 
               <div className="field">
-                <span className="field-label">Synchronization</span>
-                <button type="button" className="btn" onClick={() => void handleSync()} disabled={syncing}>
-                  <RefreshCw size={14} className={syncing ? "spin-icon" : ""} />
-                  {syncing ? "Syncing..." : "Sync now"}
-                </button>
+                <span className="field-label">Synchronization &amp; backup</span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="btn" onClick={() => void handleSync()} disabled={syncing}>
+                    <RefreshCw size={14} className={syncing ? "spin-icon" : ""} />
+                    {syncing ? "Syncing..." : "Sync now"}
+                  </button>
+                  <a
+                    className="btn"
+                    href={api.exportBackupUrl}
+                    download
+                    style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+                  >
+                    <Download size={14} />
+                    Export backup (.zip)
+                  </a>
+                </div>
               </div>
 
               <div className="field">
@@ -430,6 +607,58 @@ export function SettingsModal({
                   )}
                 </div>
               </div>
+
+              <form
+                onSubmit={(e) => void handleChangePassword(e)}
+                className="field"
+                style={{ paddingTop: 10, borderTop: "1px solid var(--border-subtle)", gap: 8 }}
+              >
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Lock size={12} /> Password &amp; security (source:{" "}
+                  {passwordSource === "custom" ? "Custom override" : "Env default"})
+                </span>
+                <input
+                  type="password"
+                  className="input input-full"
+                  placeholder="Current password"
+                  autoComplete="current-password"
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                />
+                <div className="field-row">
+                  <input
+                    type="password"
+                    className="input input-full"
+                    placeholder="New password (min 8 chars)"
+                    autoComplete="new-password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                  />
+                  <input
+                    type="password"
+                    className="input input-full"
+                    placeholder="Confirm new password"
+                    autoComplete="new-password"
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="submit" className="btn btn-primary" disabled={pwBusy}>
+                    Change password
+                  </button>
+                  {passwordSource === "custom" && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={pwBusy}
+                      onClick={() => void handleResetPassword()}
+                    >
+                      Reset to env default
+                    </button>
+                  )}
+                </div>
+              </form>
 
               <div className="field">
                 <span className="field-label">Local cache</span>
@@ -460,9 +689,14 @@ export function SettingsModal({
           </div>
 
           <div className="settings-workspace-footer">
-            <button type="button" className="btn btn-danger" onClick={onLogout}>
-              Sign out
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <button type="button" className="btn btn-danger" onClick={onLogout}>
+                Sign out
+              </button>
+              {appVersion && (
+                <span className="settings-hint tabular">Cadence v{appVersion}</span>
+              )}
+            </div>
             <button type="button" className="btn btn-primary" onClick={onClose}>
               Done
             </button>

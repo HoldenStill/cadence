@@ -16,11 +16,14 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { QuickAddSheet, type QuickAddKind } from "./components/QuickAddSheet";
 import { MobileBottomBar } from "./components/MobileBottomBar";
 import { ScopeDialog } from "./components/ScopeDialog";
+import { ScheduleTaskPopover } from "./components/ScheduleTaskPopover";
 import { ServerOnboarding } from "./components/ServerOnboarding";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { TasksView, type TasksNavState } from "./components/TasksView";
 import { TopBar } from "./components/TopBar";
+import { useWebNotifications } from "./utils/webNotifications";
 
 const LocalBackendConfirmModal = lazy(() =>
   import("./components/LocalBackendConfirmModal").then((m) => ({
@@ -46,6 +49,7 @@ import type {
   CalendarInfo,
   CalendarViewMode,
   LabelItem,
+  LinkedEventSummary,
   ProjectInfo,
   RecurrenceScope,
   SmartListKey,
@@ -71,6 +75,10 @@ const DEFAULT_SETTINGS: UISettings = {
   task_view_mode: "tree",
   hidden_calendars: [],
   sync_interval_seconds: 45,
+  grid_start_hour: 6,
+  ui_density: "comfortable",
+  web_notifications_enabled: false,
+  default_event_lead_minutes: 15,
 };
 
 const NAV_STORAGE_KEY = "cadence_ui_state";
@@ -80,6 +88,58 @@ interface PersistedUIState {
   view: CalendarViewMode;
   tasksLayout: TasksLayoutMode;
   tasksNav: TasksNavState;
+  settingsTab?: SettingsTab;
+}
+
+const VALID_SETTINGS_TABS: SettingsTab[] = [
+  "appearance",
+  "calendar",
+  "tasks",
+  "data",
+  "desktop",
+  "shortcuts",
+];
+
+function parseUIHash(raw: string): Partial<PersistedUIState> | null {
+  const clean = raw.replace(/^#/, "");
+  if (!clean) return null;
+  if (clean.startsWith("settings")) {
+    const parts = clean.split("/");
+    const tab = VALID_SETTINGS_TABS.includes(parts[1] as SettingsTab)
+      ? (parts[1] as SettingsTab)
+      : "appearance";
+    return { mode: "settings", settingsTab: tab };
+  }
+  if (clean === "search") {
+    return { mode: "search" };
+  }
+  if (clean.startsWith("tasks")) {
+    const parts = clean.split("/");
+    const layout: TasksLayoutMode = parts[1] === "kanban" ? "kanban" : "list";
+    if (parts[2] === "project" && parts[3]) {
+      return { mode: "tasks", tasksLayout: layout, tasksNav: { kind: "project", projectId: Number(parts[3]) } };
+    }
+    if (parts[2] === "label" && parts[3]) {
+      return { mode: "tasks", tasksLayout: layout, tasksNav: { kind: "label", labelId: Number(parts[3]) } };
+    }
+    if (parts[2] === "smart" && parts[3]) {
+      return { mode: "tasks", tasksLayout: layout, tasksNav: { kind: "smart", key: parts[3] as SmartListKey } };
+    }
+    return { mode: "tasks", tasksLayout: layout };
+  }
+  if (clean.startsWith("calendar/")) {
+    const v = clean.split("/")[1];
+    if (
+      v === "timeGridDay" ||
+      v === "timeGrid3Day" ||
+      v === "timeGridWeek" ||
+      v === "dayGridMonth" ||
+      v === "agenda"
+    ) {
+      return { mode: "calendar", view: v };
+    }
+  }
+  return null;
 }
 
 function loadInitialUIState(): PersistedUIState {
@@ -89,35 +149,16 @@ function loadInitialUIState(): PersistedUIState {
     view: isMobileInit ? "timeGridDay" : "timeGridWeek",
     tasksLayout: "list",
     tasksNav: { kind: "smart", key: "all" },
+    settingsTab: "appearance",
   };
   try {
-    const rawHash = window.location.hash.replace(/^#/, "");
-    if (rawHash.startsWith("tasks")) {
-      const parts = rawHash.split("/");
-      const layout: TasksLayoutMode = parts[1] === "kanban" ? "kanban" : "list";
-      if (parts[2] === "project" && parts[3]) {
-        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "project", projectId: Number(parts[3]) } };
+    const fromHash = parseUIHash(window.location.hash);
+    if (fromHash) {
+      const merged = { ...fallback, ...fromHash };
+      if (isMobileInit && merged.view === "timeGridWeek") {
+        merged.view = "timeGridDay";
       }
-      if (parts[2] === "label" && parts[3]) {
-        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "label", labelId: Number(parts[3]) } };
-      }
-      if (parts[2] === "smart" && parts[3]) {
-        return { ...fallback, mode: "tasks", tasksLayout: layout, tasksNav: { kind: "smart", key: parts[3] as SmartListKey } };
-      }
-      return { ...fallback, mode: "tasks", tasksLayout: layout };
-    }
-    if (rawHash.startsWith("calendar/")) {
-      const v = rawHash.split("/")[1];
-      if (
-        v === "timeGridDay" ||
-        v === "timeGrid3Day" ||
-        v === "timeGridWeek" ||
-        v === "dayGridMonth" ||
-        v === "agenda"
-      ) {
-        const resolved = isMobileInit && v === "timeGridWeek" ? "timeGridDay" : v;
-        return { ...fallback, mode: "calendar", view: resolved };
-      }
+      return merged;
     }
     const stored = localStorage.getItem(NAV_STORAGE_KEY);
     if (stored) {
@@ -143,7 +184,17 @@ export function App() {
   const [needsServerSetup, setNeedsServerSetup] = useState(false);
   const [showOnboardingLocalConfirm, setShowOnboardingLocalConfirm] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot | null>(null);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>(
+    initialUI.settingsTab || "appearance",
+  );
+  const [sharedCalendarIds, setSharedCalendarIds] = useState<Set<string>>(() => new Set());
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [scheduleTargetTask, setScheduleTargetTask] = useState<TaskItem | null>(null);
+  const eventsReqSeqRef = useRef(0);
+  const tasksReqSeqRef = useRef(0);
+  const pendingDeletedEventKeysRef = useRef<Set<string>>(new Set());
+  const pendingDeletedTaskIdsRef = useRef<Set<number>>(new Set());
+  const eventCalendarMapRef = useRef<Map<string, string>>(new Map());
 
   const [mode, setMode] = useState<AppMode>(initialUI.mode);
   const lastWorkspaceModeRef = useRef<"calendar" | "tasks">(
@@ -214,18 +265,25 @@ export function App() {
     | null
   >(null);
 
-  // Persist current view to URL hash + localStorage
+  // Persist current view to URL hash + localStorage (including #settings/<tab> & #search)
   useEffect(() => {
     if (mode === "calendar" || mode === "tasks") {
       lastWorkspaceModeRef.current = mode;
     }
     const persistedMode: AppMode =
       mode === "calendar" || mode === "tasks" ? mode : lastWorkspaceModeRef.current;
-    const state: PersistedUIState = { mode: persistedMode, view, tasksLayout, tasksNav };
+    const state: PersistedUIState = {
+      mode: persistedMode,
+      view,
+      tasksLayout,
+      tasksNav,
+      settingsTab: settingsInitialTab,
+    };
     try {
       localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(state));
+      let targetHash = "";
       if (mode === "calendar") {
-        window.history.replaceState(null, "", `#calendar/${view}`);
+        targetHash = `#calendar/${view}`;
       } else if (mode === "tasks") {
         const navSeg =
           tasksNav.kind === "project"
@@ -233,12 +291,39 @@ export function App() {
             : tasksNav.kind === "label"
               ? `label/${tasksNav.labelId}`
               : `smart/${tasksNav.key}`;
-        window.history.replaceState(null, "", `#tasks/${tasksLayout}/${navSeg}`);
+        targetHash = `#tasks/${tasksLayout}/${navSeg}`;
+      } else if (mode === "settings") {
+        targetHash = `#settings/${settingsInitialTab}`;
+      } else if (mode === "search") {
+        targetHash = "#search";
+      }
+      if (targetHash && window.location.hash !== targetHash) {
+        window.history.replaceState(null, "", targetHash);
       }
     } catch {
       // ignore storage/history errors
     }
-  }, [mode, view, tasksLayout, tasksNav]);
+  }, [mode, view, tasksLayout, tasksNav, settingsInitialTab]);
+
+  // Keep state synchronized when URL hash changes directly
+  useEffect(() => {
+    function onHashChange() {
+      const parsed = parseUIHash(window.location.hash);
+      if (!parsed) return;
+      if (parsed.settingsTab) setSettingsInitialTab(parsed.settingsTab);
+      if (parsed.view) setView(parsed.view);
+      if (parsed.tasksLayout) setTasksLayout(parsed.tasksLayout);
+      if (parsed.tasksNav) setTasksNav(parsed.tasksNav);
+      if (parsed.mode) {
+        setMode(parsed.mode);
+        if (parsed.mode === "calendar" || parsed.mode === "tasks") {
+          setMobileTab(parsed.mode);
+        }
+      }
+    }
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   const notify = useCallback((msg: string, undoId?: string) => {
     if (toastTimerRef.current !== null) {
@@ -314,43 +399,72 @@ export function App() {
       const targetStart = startIso || range?.start;
       const targetEnd = endIso || range?.end;
       if (!targetStart || !targetEnd) return;
+      const reqId = ++eventsReqSeqRef.current;
       try {
-        const data = await api.listEvents(targetStart, targetEnd, undefined, cleanup);
+        const raw = await api.listEvents(targetStart, targetEnd, undefined, cleanup);
+        if (reqId !== eventsReqSeqRef.current) return;
+        const hiddenKeys = pendingDeletedEventKeysRef.current;
+        const data = raw.filter(
+          (ev) => !hiddenKeys.has(`all:${ev.uid}`) && !hiddenKeys.has(`occ:${ev.uid}:${ev.start}`),
+        );
+        for (const ev of data) {
+          eventCalendarMapRef.current.set(ev.uid, ev.calendar_id);
+        }
         setEvents(data);
         saveSnapshot({ events: data, range: { start: targetStart, end: targetEnd } });
       } catch (err) {
-        notify(err instanceof Error ? err.message : "Failed to load events");
+        if (reqId === eventsReqSeqRef.current) {
+          notify(err instanceof Error ? err.message : "Failed to load events");
+        }
       }
     },
     [range, notify],
   );
 
   const refreshTasks = useCallback(async () => {
+    const reqId = ++tasksReqSeqRef.current;
     try {
-      const [taskData, projData, lblData] = await Promise.all([
+      const [rawTasks, projData, lblData] = await Promise.all([
         api.listTasks(null, true),
         api.listProjects(),
         api.listLabels(),
       ]);
+      if (reqId !== tasksReqSeqRef.current) return;
+      const hiddenIds = pendingDeletedTaskIdsRef.current;
+      const taskData = rawTasks.filter((t) => !hiddenIds.has(t.id));
       setAllTasks(taskData);
       setProjects(projData);
       setLabels(lblData);
       saveSnapshot({ tasks: taskData, projects: projData, labels: lblData });
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to load tasks");
+      if (reqId === tasksReqSeqRef.current) {
+        notify(err instanceof Error ? err.message : "Failed to load tasks");
+      }
     }
   }, [notify]);
 
   const refreshBootstrap = useCallback(async () => {
     try {
-      const [s, cals] = await Promise.all([api.getSettings(), api.listCalendars()]);
+      const [s, cals, shares] = await Promise.all([
+        api.getSettings(),
+        api.listCalendars(),
+        api.listShares().catch(() => []),
+      ]);
       setSettings((prev) => ({ ...prev, ...s }));
       setCalendars(cals);
+      const sharedSet = new Set<string>();
+      for (const feed of shares) {
+        if (!feed.enabled) continue;
+        for (const entry of feed.calendars) sharedSet.add(entry.calendar_id);
+      }
+      setSharedCalendarIds(sharedSet);
       saveSnapshot({ settings: s, calendars: cals });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load workspace");
     }
   }, [notify]);
+
+  useWebNotifications(authenticated, settings, events, allTasks);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -543,6 +657,8 @@ export function App() {
         setContextMenu(null);
         setMobileNavOpen(false);
         setShowCommand(false);
+        setShowShortcuts(false);
+        setScheduleTargetTask(null);
         setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : cur));
         setShowShares(false);
         setShowExternalCals(false);
@@ -555,6 +671,11 @@ export function App() {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
       const k = e.key.toLowerCase();
       if (k === "1") {
         setMode("calendar");
@@ -665,28 +786,42 @@ export function App() {
     notify("Calendar deleted");
   }
 
-  async function handleQuickAddTask(title: string) {
+  async function handleQuickAddTask(
+    title: string,
+    parsed?: {
+      due_date?: string | null;
+      priority?: number;
+      project_id?: number | null;
+      is_favorite?: boolean;
+      estimate_minutes?: number | null;
+      label_ids?: number[];
+    },
+  ) {
     const tempId = -Date.now();
-    const targetProject = selectedProjectId ?? settings.default_project_id ?? projects[0]?.id ?? 1;
+    const targetProject =
+      parsed?.project_id ?? selectedProjectId ?? settings.default_project_id ?? projects[0]?.id ?? 1;
+    const lblItems = parsed?.label_ids
+      ? labels.filter((l) => parsed.label_ids!.includes(l.id))
+      : [];
     const tempTask: TaskItem = {
       id: tempId,
       title,
       description: null,
       done: false,
       project_id: targetProject,
-      priority: 0,
-      due_date: null,
+      priority: parsed?.priority ?? 0,
+      due_date: parsed?.due_date ?? null,
       hex_color: null,
-      is_favorite: false,
+      is_favorite: Boolean(parsed?.is_favorite),
       repeat_after: 0,
       repeat_mode: 0,
       bucket_id: 0,
-      estimate_minutes: null,
+      estimate_minutes: parsed?.estimate_minutes ?? null,
       parent_task_id: null,
       parent_task_title: null,
       created: new Date().toISOString(),
-      labels: [],
-      label_items: [],
+      labels: lblItems.map((l) => l.title),
+      label_items: lblItems,
       subtasks: [],
       linked_events: [],
     };
@@ -695,7 +830,12 @@ export function App() {
     try {
       const created = await api.createTask({
         title,
-        project_id: selectedProjectId ?? settings.default_project_id ?? undefined,
+        project_id: parsed?.project_id ?? selectedProjectId ?? settings.default_project_id ?? undefined,
+        due_date: parsed?.due_date ?? null,
+        priority: parsed?.priority,
+        is_favorite: parsed?.is_favorite,
+        estimate_minutes: parsed?.estimate_minutes ?? null,
+        label_ids: parsed?.label_ids,
       });
       setAllTasks((cur) => {
         const next = cur.map((t) => (t.id === tempId ? created : t));
@@ -710,10 +850,16 @@ export function App() {
 
   async function handleToggleTaskDone(task: TaskItem) {
     const prevDone = task.done;
+    const prevDue = task.due_date;
     const nextDone = !prevDone;
-    const applyLocalDone = (doneVal: boolean) => {
+    const isRecurring = task.repeat_after > 0 || task.repeat_mode > 0;
+    const applyLocalDone = (doneVal: boolean, dueOverride?: string | null) => {
       setAllTasks((cur) => {
-        const next = cur.map((t) => (t.id === task.id ? { ...t, done: doneVal } : t));
+        const next = cur.map((t) =>
+          t.id === task.id
+            ? { ...t, done: doneVal, ...(dueOverride !== undefined ? { due_date: dueOverride } : {}) }
+            : t,
+        );
         saveSnapshot({ tasks: next });
         return next;
       });
@@ -737,20 +883,33 @@ export function App() {
       }
     };
 
-    applyLocalDone(nextDone);
+    if (!isRecurring) applyLocalDone(nextDone);
     const prevTasks = allTasks;
     const prevEvents = events;
     try {
-      await api.completeTask(task.id, nextDone);
+      const updated = await api.completeTask(task.id, nextDone);
+      setAllTasks((cur) => {
+        const next = cur.map((t) => (t.id === task.id ? updated : t));
+        saveSnapshot({ tasks: next });
+        return next;
+      });
+      if (isRecurring && nextDone && !updated.done && updated.due_date) {
+        notify(`Advanced to next occurrence (${updated.due_date.slice(0, 10)})`);
+      } else {
+        applyLocalDone(updated.done, updated.due_date);
+      }
       undoHistory.push({
         label: nextDone ? `Complete "${task.title}"` : `Reopen "${task.title}"`,
         undo: async () => {
-          applyLocalDone(prevDone);
-          await api.completeTask(task.id, prevDone);
+          await api.updateTask(task.id, {
+            done: prevDone,
+            due_date: prevDue ?? "",
+          });
+          await refreshTasks();
         },
         redo: async () => {
-          applyLocalDone(nextDone);
-          await api.completeTask(task.id, nextDone);
+          const redone = await api.completeTask(task.id, nextDone);
+          setAllTasks((cur) => cur.map((t) => (t.id === task.id ? redone : t)));
         },
       });
     } catch (err) {
@@ -856,11 +1015,17 @@ export function App() {
   }
 
   async function handleScheduleTaskQuick(task: TaskItem) {
-    const start = new Date();
-    start.setMinutes(0, 0, 0);
-    start.setHours(start.getHours() + 1);
-    await handleExternalTaskDrop(task.id, start.toISOString());
-    setDrawer(null);
+    setScheduleTargetTask(task);
+  }
+
+  function handleJumpToLinkedEvent(linked: LinkedEventSummary) {
+    setMode("calendar");
+    setMobileTab("calendar");
+    if (linked.start) {
+      calendarRef.current?.getApi().gotoDate(linked.start);
+    }
+    const existing = events.find((e) => e.uid === linked.event_uid);
+    if (existing) setDrawer({ kind: "event", event: existing });
   }
 
   async function handleSaveEvent(
@@ -870,39 +1035,47 @@ export function App() {
     const execute = async (scope: RecurrenceScope) => {
       const prevEvents = events;
       setDrawer(null);
-      if (scope === "all") {
-        setEvents((cur) => {
-          const next = cur.map((item) =>
-            item.uid === ev.uid
-              ? {
-                  ...item,
-                  title: updates.title ?? item.title,
-                  start: updates.start_datetime ?? item.start,
-                  end: updates.end_datetime ?? item.end,
-                  all_day: updates.all_day ?? item.all_day,
-                  color_hex: updates.color_hex ?? item.color_hex,
-                  description: updates.description ?? item.description,
-                  location: updates.location ?? item.location,
-                  notes_md: updates.notes_md ?? item.notes_md,
-                  reminder_minutes: updates.reminder_minutes ?? item.reminder_minutes,
-                  rrule: updates.rrule ?? item.rrule,
-                  is_recurring: updates.rrule !== undefined ? Boolean(updates.rrule) : item.is_recurring,
-                }
-              : item,
-          );
-          saveSnapshot({ events: next });
-          return next;
+      const targetOcc = ev.occurrence_start || ev.start;
+      setEvents((cur) => {
+        const next = cur.map((item) => {
+          if (item.uid !== ev.uid) return item;
+          const itemOcc = item.occurrence_start || item.start;
+          const matches =
+            scope === "all"
+              ? true
+              : scope === "single"
+                ? itemOcc === targetOcc
+                : itemOcc >= targetOcc;
+          if (!matches) return item;
+          return {
+            ...item,
+            calendar_id: updates.target_calendar_id ?? item.calendar_id,
+            title: updates.title ?? item.title,
+            start: updates.start_datetime ?? item.start,
+            end: updates.end_datetime ?? item.end,
+            all_day: updates.all_day ?? item.all_day,
+            color_hex: updates.color_hex ?? item.color_hex,
+            description: updates.description ?? item.description,
+            location: updates.location ?? item.location,
+            notes_md: updates.notes_md ?? item.notes_md,
+            reminder_minutes: updates.reminder_minutes ?? item.reminder_minutes,
+            rrule: updates.rrule ?? item.rrule,
+            is_recurring: updates.rrule !== undefined ? Boolean(updates.rrule) : item.is_recurring,
+          };
         });
-      }
+        saveSnapshot({ events: next });
+        return next;
+      });
       notify("Event updated");
       try {
-        await api.updateEvent(ev.uid, {
+        const res = await api.updateEvent(ev.uid, {
           ...updates,
-          calendar_id: ev.calendar_id,
+          calendar_id: eventCalendarMapRef.current.get(ev.uid) || ev.calendar_id,
           scope,
-          occurrence_start: ev.occurrence_start || ev.start,
+          occurrence_start: targetOcc,
         });
-        if (scope !== "all" || updates.rrule !== undefined) {
+        if (res.calendar_id) eventCalendarMapRef.current.set(res.uid, res.calendar_id);
+        if (scope !== "all" || updates.rrule !== undefined || updates.target_calendar_id) {
           await refreshEvents();
         }
       } catch (err) {
@@ -988,9 +1161,12 @@ export function App() {
 
   function softDeleteEvent(ev: CalendarEventItem, scope: RecurrenceScope) {
     const key = `ev:${ev.uid}:${scope}:${ev.start}`;
+    const hiddenKey = scope === "all" ? `all:${ev.uid}` : `occ:${ev.uid}:${ev.start}`;
     let committed = false;
-    let recreatedUid: string | null = null;
+    let activeUid = ev.uid;
+    let activeCalId = eventCalendarMapRef.current.get(ev.uid) || ev.calendar_id;
     setDrawer(null);
+    pendingDeletedEventKeysRef.current.add(hiddenKey);
     setEvents((cur) => {
       const next = cur.filter((item) =>
         scope === "all"
@@ -1005,17 +1181,21 @@ export function App() {
       if (committed) return;
       committed = true;
       pendingSoftDeletesRef.current.delete(key);
+      const calId = eventCalendarMapRef.current.get(activeUid) || activeCalId;
       void api
-        .deleteEvent(ev.uid, {
-          calendar_id: ev.calendar_id,
+        .deleteEvent(activeUid, {
+          calendar_id: calId,
           scope,
           occurrence_start: ev.occurrence_start || ev.start,
         })
         .then(() => {
+          pendingDeletedEventKeysRef.current.delete(hiddenKey);
           if (scope !== "all") return refreshEvents();
           return undefined;
         })
         .catch((err) => {
+          pendingDeletedEventKeysRef.current.delete(hiddenKey);
+          if (err instanceof ApiError && err.status === 404) return;
           setEvents((cur) => [...cur, ev]);
           notify(err instanceof Error ? err.message : "Failed to delete event");
         });
@@ -1027,6 +1207,7 @@ export function App() {
     const undoId = undoHistory.push({
       label: `Delete "${ev.title}"`,
       undo: async () => {
+        pendingDeletedEventKeysRef.current.delete(hiddenKey);
         if (!committed) {
           window.clearTimeout(timer);
           pendingSoftDeletesRef.current.delete(key);
@@ -1041,7 +1222,7 @@ export function App() {
           title: ev.title,
           start_datetime: ev.start,
           end_datetime: ev.end,
-          calendar_id: ev.calendar_id,
+          calendar_id: eventCalendarMapRef.current.get(activeUid) || activeCalId,
           all_day: ev.all_day,
           rrule: ev.rrule,
           color_hex: ev.color_hex,
@@ -1050,13 +1231,20 @@ export function App() {
           timezone: ev.timezone || settings.timezone,
           reminder_minutes: ev.reminder_minutes,
         });
-        recreatedUid = created.uid;
+        activeUid = created.uid;
+        activeCalId = created.calendar_id;
+        eventCalendarMapRef.current.set(activeUid, activeCalId);
         await refreshEvents();
       },
       redo: async () => {
-        const targetUid = recreatedUid || ev.uid;
-        setEvents((cur) => cur.filter((item) => item.uid !== targetUid));
-        await api.deleteEvent(targetUid, { calendar_id: ev.calendar_id, scope: "all" });
+        const calId = eventCalendarMapRef.current.get(activeUid) || activeCalId;
+        setEvents((cur) => cur.filter((item) => item.uid !== activeUid));
+        try {
+          await api.deleteEvent(activeUid, { calendar_id: calId, scope: "all" });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return;
+          throw err;
+        }
       },
     });
     notify(`Deleted "${ev.title}"`, undoId);
@@ -1082,6 +1270,7 @@ export function App() {
     let committed = false;
     let activeId = task.id;
     setDrawer(null);
+    pendingDeletedTaskIdsRef.current.add(task.id);
     setAllTasks((cur) => {
       const next = cur.filter((t) => t.id !== task.id);
       saveSnapshot({ tasks: next });
@@ -1092,10 +1281,17 @@ export function App() {
       if (committed) return;
       committed = true;
       pendingSoftDeletesRef.current.delete(key);
-      void api.deleteTask(task.id, false).catch((err) => {
-        setAllTasks((cur) => [task, ...cur]);
-        notify(err instanceof Error ? err.message : "Failed to delete task");
-      });
+      void api
+        .deleteTask(task.id, false)
+        .then(() => {
+          pendingDeletedTaskIdsRef.current.delete(task.id);
+        })
+        .catch((err) => {
+          pendingDeletedTaskIdsRef.current.delete(task.id);
+          if (err instanceof ApiError && err.status === 404) return;
+          setAllTasks((cur) => [task, ...cur]);
+          notify(err instanceof Error ? err.message : "Failed to delete task");
+        });
     };
 
     const timer = window.setTimeout(commit, 6000);
@@ -1104,6 +1300,7 @@ export function App() {
     const undoId = undoHistory.push({
       label: `Delete "${task.title}"`,
       undo: async () => {
+        pendingDeletedTaskIdsRef.current.delete(task.id);
         if (!committed) {
           window.clearTimeout(timer);
           pendingSoftDeletesRef.current.delete(key);
@@ -1141,7 +1338,12 @@ export function App() {
           saveSnapshot({ tasks: next });
           return next;
         });
-        await api.deleteTask(activeId, false);
+        try {
+          await api.deleteTask(activeId, false);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return;
+          throw err;
+        }
       },
     });
     notify(`Deleted "${task.title}"`, undoId);
@@ -1204,9 +1406,7 @@ export function App() {
         onToggleTheme={() =>
           void updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" })
         }
-        onOpenSettings={() =>
-          setMode((cur) => (cur === "settings" ? lastWorkspaceModeRef.current : "settings"))
-        }
+        onOpenShortcuts={() => setShowShortcuts(true)}
       />
 
       {mode === "calendar" && (
@@ -1350,6 +1550,8 @@ export function App() {
             onCloseMobileNav={() => setMobileNavOpen(false)}
             calendars={calendars}
             hiddenCalendars={settings.hidden_calendars}
+            sharedCalendarIds={sharedCalendarIds}
+            labels={labels}
             onToggleCalendar={(id) => void handleToggleCalendar(id)}
             onCalendarContextMenu={(calendar, x, y) =>
               setContextMenu({ kind: "calendar", calendar, x, y })
@@ -1421,11 +1623,12 @@ export function App() {
         {mode === "settings" && (
           <div className="workspace-stage is-active">
             <SettingsModal
-              key={`settings-view-${settingsInitialTab}`}
+              key="settings-workspace"
               settings={settings}
               calendars={calendars}
               projects={projects}
               initialTab={settingsInitialTab}
+              onTabChange={setSettingsInitialTab}
               notify={notify}
               onProfileSwitched={() => {
                 void refreshBootstrap();
@@ -1485,6 +1688,14 @@ export function App() {
                   changeView(action.view);
                 } else if (action.type === "theme") {
                   void updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" });
+                } else if (action.type === "shortcuts") {
+                  setShowShortcuts(true);
+                } else if (action.type === "logout") {
+                  void api.logout().then(() => {
+                    clearSnapshot();
+                    setMode("calendar");
+                    setAuthenticated(false);
+                  });
                 } else if (action.type === "select-task" && action.task) {
                   setDrawer({ kind: "task", task: action.task });
                 } else if (action.type === "select-event" && action.event) {
@@ -1517,6 +1728,7 @@ export function App() {
                 calendars={calendars}
                 projects={projects}
                 labels={labels}
+                defaultCalendarId={settings.default_calendar_id}
                 onClose={() => setDrawer(null)}
                 onRefreshTasks={async () => {
                   await Promise.all([refreshTasks(), refreshEvents()]);
@@ -1526,6 +1738,7 @@ export function App() {
                     ...payload,
                     calendar_id: payload.calendar_id || settings.default_calendar_id || null,
                     timezone: settings.timezone,
+                    notes_md: payload.notes_md ?? null,
                   });
                   setDrawer(null);
                   await refreshEvents();
@@ -1647,22 +1860,51 @@ export function App() {
                   notify(err instanceof Error ? err.message : "Failed to update color");
                 });
             },
+            onClear: contextMenu.event.color_hex
+              ? () => {
+                  const targetEvent = contextMenu.event;
+                  const prevEvents = events;
+                  setEvents((cur) => {
+                    const next = cur.map((item) =>
+                      item.uid === targetEvent.uid ? { ...item, color_hex: null } : item,
+                    );
+                    saveSnapshot({ events: next });
+                    return next;
+                  });
+                  notify("Color reset");
+                  void api
+                    .updateEvent(targetEvent.uid, {
+                      calendar_id: targetEvent.calendar_id,
+                      color_hex: "",
+                    })
+                    .catch((err) => {
+                      setEvents(prevEvents);
+                      notify(err instanceof Error ? err.message : "Failed to reset color");
+                    });
+                }
+              : undefined,
           }}
           submenuLabel="Move to calendar"
           submenuItems={calendars
-            .filter((c) => c.id !== contextMenu.event.calendar_id)
+            .filter((c) => c.id !== contextMenu.event.calendar_id && !c.read_only)
             .map((c) => ({
               id: `move-${c.id}`,
               label: c.name,
               onSelect: () => {
+                const targetUid = contextMenu.event.uid;
+                const srcCal = eventCalendarMapRef.current.get(targetUid) || contextMenu.event.calendar_id;
                 void api
-                  .updateEvent(contextMenu.event.uid, {
-                    calendar_id: contextMenu.event.calendar_id,
+                  .updateEvent(targetUid, {
+                    calendar_id: srcCal,
                     target_calendar_id: c.id,
                   })
-                  .then(async () => {
+                  .then(async (res) => {
+                    if (res.calendar_id) eventCalendarMapRef.current.set(res.uid, res.calendar_id);
                     await refreshEvents();
                     notify(`Moved to ${c.name}`);
+                  })
+                  .catch((err) => {
+                    notify(err instanceof Error ? err.message : "Failed to move event");
                   });
               },
             }))}
@@ -1846,10 +2088,26 @@ export function App() {
                     label: "Delete project",
                     danger: true,
                     onSelect: () => {
-                      void api.deleteProject(contextMenu.project.id).then(async () => {
-                        await refreshTasks();
-                        notify(`Deleted project "${contextMenu.project.title}"`);
-                      });
+                      const projId = contextMenu.project.id;
+                      for (const [k, pending] of pendingSoftDeletesRef.current.entries()) {
+                        if (k.startsWith("task:")) {
+                          const tid = Number(k.slice(5));
+                          if (!allTasks.some((t) => t.id === tid) && pendingDeletedTaskIdsRef.current.has(tid)) {
+                            window.clearTimeout(pending.timer);
+                            pendingSoftDeletesRef.current.delete(k);
+                            pendingDeletedTaskIdsRef.current.delete(tid);
+                          }
+                        }
+                      }
+                      void api
+                        .deleteProject(projId)
+                        .then(async () => {
+                          await refreshTasks();
+                          notify(`Deleted project "${contextMenu.project.title}"`);
+                        })
+                        .catch((err) => {
+                          notify(err instanceof Error ? err.message : "Failed to delete project");
+                        });
                     },
                   },
                 ]
@@ -1910,6 +2168,14 @@ export function App() {
             else if (action.type === "view" && action.view) changeView(action.view);
             else if (action.type === "theme") {
               void updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" });
+            } else if (action.type === "shortcuts") {
+              setShowShortcuts(true);
+            } else if (action.type === "logout") {
+              void api.logout().then(() => {
+                clearSnapshot();
+                setMode("calendar");
+                setAuthenticated(false);
+              });
             } else if (action.type === "select-task" && action.task) {
               setDrawer({ kind: "task", task: action.task });
             } else if (action.type === "select-event" && action.event) {
@@ -1969,24 +2235,86 @@ export function App() {
             const target = pendingDelete;
             setPendingDelete(null);
             if (target.kind === "event") {
+              const hiddenKey =
+                target.scope === "all"
+                  ? `all:${target.event.uid}`
+                  : `occ:${target.event.uid}:${target.event.start}`;
+              pendingDeletedEventKeysRef.current.add(hiddenKey);
+              if (deleteLinked && target.scope === "all") {
+                for (const lt of target.event.linked_tasks) {
+                  pendingDeletedTaskIdsRef.current.add(lt.task_id);
+                }
+              }
+              setDrawer(null);
+              setEvents((cur) =>
+                cur.filter((item) =>
+                  target.scope === "all"
+                    ? item.uid !== target.event.uid
+                    : !(item.uid === target.event.uid && item.start === target.event.start),
+                ),
+              );
+              if (deleteLinked && target.scope === "all") {
+                const delIds = new Set(target.event.linked_tasks.map((lt) => lt.task_id));
+                setAllTasks((cur) => cur.filter((t) => !delIds.has(t.id)));
+              }
+              const calId = eventCalendarMapRef.current.get(target.event.uid) || target.event.calendar_id;
               void api
                 .deleteEvent(target.event.uid, {
-                  calendar_id: target.event.calendar_id,
+                  calendar_id: calId,
                   scope: target.scope,
                   occurrence_start: target.event.occurrence_start || target.event.start,
                   delete_linked_tasks: deleteLinked,
                 })
                 .then(async () => {
-                  setDrawer(null);
+                  pendingDeletedEventKeysRef.current.delete(hiddenKey);
+                  if (deleteLinked) {
+                    for (const lt of target.event.linked_tasks) {
+                      pendingDeletedTaskIdsRef.current.delete(lt.task_id);
+                    }
+                  }
                   await Promise.all([refreshEvents(), refreshTasks()]);
                   notify(deleteLinked ? "Event and linked tasks deleted" : "Event deleted");
+                })
+                .catch(async (err) => {
+                  pendingDeletedEventKeysRef.current.delete(hiddenKey);
+                  for (const lt of target.event.linked_tasks) {
+                    pendingDeletedTaskIdsRef.current.delete(lt.task_id);
+                  }
+                  await Promise.all([refreshEvents(), refreshTasks()]);
+                  if (!(err instanceof ApiError && err.status === 404)) {
+                    notify(err instanceof Error ? err.message : "Failed to delete event");
+                  }
                 });
             } else {
-              void api.deleteTask(target.task.id, deleteLinked).then(async () => {
-                setDrawer(null);
-                await Promise.all([refreshTasks(), refreshEvents()]);
-                notify(deleteLinked ? "Task and linked events deleted" : "Task deleted");
-              });
+              const delEvKeys = deleteLinked
+                ? target.task.linked_events.map((le) => `all:${le.event_uid}`)
+                : [];
+              const delUids = new Set(
+                deleteLinked ? target.task.linked_events.map((le) => le.event_uid) : [],
+              );
+              pendingDeletedTaskIdsRef.current.add(target.task.id);
+              for (const k of delEvKeys) pendingDeletedEventKeysRef.current.add(k);
+              setDrawer(null);
+              setAllTasks((cur) => cur.filter((t) => t.id !== target.task.id));
+              if (delUids.size > 0) {
+                setEvents((cur) => cur.filter((ev) => !delUids.has(ev.uid)));
+              }
+              void api
+                .deleteTask(target.task.id, deleteLinked)
+                .then(async () => {
+                  pendingDeletedTaskIdsRef.current.delete(target.task.id);
+                  for (const k of delEvKeys) pendingDeletedEventKeysRef.current.delete(k);
+                  await Promise.all([refreshTasks(), refreshEvents()]);
+                  notify(deleteLinked ? "Task and linked events deleted" : "Task deleted");
+                })
+                .catch(async (err) => {
+                  pendingDeletedTaskIdsRef.current.delete(target.task.id);
+                  for (const k of delEvKeys) pendingDeletedEventKeysRef.current.delete(k);
+                  await Promise.all([refreshTasks(), refreshEvents()]);
+                  if (!(err instanceof ApiError && err.status === 404)) {
+                    notify(err instanceof Error ? err.message : "Failed to delete task");
+                  }
+                });
             }
           }}
           onClose={() => setPendingDelete(null)}
@@ -1998,6 +2326,7 @@ export function App() {
         initialKind={quickAddKind}
         calendars={calendars}
         projects={projects}
+        labels={labels}
         defaultCalendarId={settings.default_calendar_id}
         defaultProjectId={settings.default_project_id}
         defaultEventDuration={settings.default_event_duration || 60}
@@ -2055,10 +2384,28 @@ export function App() {
         }}
       />
 
+      {scheduleTargetTask && (
+        <ScheduleTaskPopover
+          task={scheduleTargetTask}
+          calendars={calendars}
+          settings={settings}
+          onJumpToEvent={handleJumpToLinkedEvent}
+          onConfirm={async (payload) => {
+            await api.scheduleTask(payload);
+            await Promise.all([refreshEvents(), refreshTasks()]);
+            setDrawer(null);
+            notify("Task scheduled");
+          }}
+          onClose={() => setScheduleTargetTask(null)}
+        />
+      )}
+
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+
       <DragDeleteZone
         active={Boolean(draggingTask || draggingEvent)}
         label={draggingEvent ? "Delete event" : "Delete task"}
-        onDropDelete={() => {
+        onDropDelete={(droppedId) => {
           if (draggingTask) {
             const target = draggingTask;
             setDraggingTask(null);
@@ -2067,6 +2414,14 @@ export function App() {
             const target = draggingEvent;
             setDraggingEvent(null);
             handleRequestDeleteEvent(target);
+          } else if (droppedId) {
+            const numeric = Number(droppedId);
+            const fallbackTask = !Number.isNaN(numeric)
+              ? allTasks.find((t) => t.id === numeric)
+              : undefined;
+            if (fallbackTask) {
+              handleRequestDeleteTask(fallbackTask);
+            }
           }
         }}
       />

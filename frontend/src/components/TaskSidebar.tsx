@@ -8,23 +8,30 @@ import {
   CornerDownRight,
   Link2,
   Lock,
+  MoreVertical,
   Pencil,
   Plus,
   Rss,
+  Share2,
   Star,
   Trash2,
   X,
 } from "lucide-react";
-import type { CalendarInfo, ProjectInfo, TaskItem } from "../types";
+import type { CalendarInfo, LabelItem, ProjectInfo, TaskItem } from "../types";
 import { EVENT_PALETTE } from "../types";
 import { formatEstimate, minutesToDuration } from "../utils/rrule";
 import { isPointInDeleteZone, canNestTaskUnder } from "../utils/drag";
+import { useModalA11y } from "../utils/modalA11y";
+import { parseQuickAdd } from "../utils/nlpQuickAdd";
+import { ColorSwatchRow } from "./ColorSwatchRow";
 
 interface TaskSidebarProps {
   className?: string;
   onCloseMobileNav?: () => void;
   calendars: CalendarInfo[];
   hiddenCalendars: string[];
+  sharedCalendarIds?: Set<string>;
+  labels?: LabelItem[];
   onToggleCalendar: (id: string) => void;
   onCalendarContextMenu?: (cal: CalendarInfo, x: number, y: number) => void;
   onCreateCalendar: (name: string, colorHex: string) => Promise<void>;
@@ -38,7 +45,17 @@ interface TaskSidebarProps {
   onToggleShowDone: () => void;
   taskViewMode: "tree" | "flat";
   tasks: TaskItem[];
-  onQuickAddTask: (title: string) => Promise<void>;
+  onQuickAddTask: (
+    title: string,
+    parsed?: {
+      due_date?: string | null;
+      priority?: number;
+      project_id?: number | null;
+      is_favorite?: boolean;
+      estimate_minutes?: number | null;
+      label_ids?: number[];
+    },
+  ) => Promise<void>;
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onSelectTask: (task: TaskItem) => void;
   onTaskContextMenu: (task: TaskItem, x: number, y: number) => void;
@@ -52,6 +69,8 @@ export function TaskSidebar({
   onCloseMobileNav,
   calendars,
   hiddenCalendars,
+  sharedCalendarIds,
+  labels = [],
   onToggleCalendar,
   onCalendarContextMenu,
   onCreateCalendar,
@@ -74,6 +93,7 @@ export function TaskSidebar({
   onSetTaskParent,
 }: TaskSidebarProps) {
   const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [nlpDismissed, setNlpDismissed] = useState(false);
   const [addingCal, setAddingCal] = useState(false);
   const [newCalName, setNewCalName] = useState("");
   const [newCalColor, setNewCalColor] = useState<string>(EVENT_PALETTE[0].hex);
@@ -84,8 +104,17 @@ export function TaskSidebar({
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
   const [dragOverSubtaskTargetId, setDragOverSubtaskTargetId] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const editCalModalRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useModalA11y(Boolean(editingCal), editCalModalRef, () => setEditingCal(null));
+
+  const parsedSidebarNlp = useMemo(() => {
+    if (!newTaskTitle.trim() || nlpDismissed) return null;
+    const res = parseQuickAdd(newTaskTitle, "task", projects, calendars, 60, new Date(), labels);
+    return res.chips.length > 0 && res.cleanTitle.length > 0 ? res : null;
+  }, [newTaskTitle, nlpDismissed, projects, calendars, labels]);
 
   useEffect(() => {
     return () => {
@@ -158,10 +187,23 @@ export function TaskSidebar({
 
   async function handleAddTask(e: FormEvent) {
     e.preventDefault();
-    const trimmed = newTaskTitle.trim();
-    if (!trimmed) return;
+    const raw = newTaskTitle.trim();
+    if (!raw) return;
+    const parsed = parsedSidebarNlp;
     setNewTaskTitle("");
-    await onQuickAddTask(trimmed);
+    setNlpDismissed(false);
+    if (parsed) {
+      await onQuickAddTask(parsed.cleanTitle, {
+        due_date: parsed.dueDate ?? null,
+        priority: parsed.priority,
+        project_id: parsed.projectId,
+        is_favorite: parsed.isFavorite,
+        estimate_minutes: parsed.durationMinutes ?? null,
+        label_ids: parsed.labelIds,
+      });
+    } else {
+      await onQuickAddTask(raw);
+    }
   }
 
   async function handleAddCalendar(e: FormEvent) {
@@ -252,6 +294,14 @@ export function TaskSidebar({
                   {visible && <Check size={10} strokeWidth={3} />}
                 </span>
                 <span style={{ flex: 1, fontSize: 13 }}>{cal.name}</span>
+                {sharedCalendarIds?.has(cal.id) && (
+                  <span
+                    title="Included in a shared feed"
+                    style={{ display: "inline-flex", color: "var(--accent-primary)", opacity: 0.85 }}
+                  >
+                    <Share2 size={11} />
+                  </span>
+                )}
                 {cal.read_only ? (
                   <span
                     title="Read-only subscribed calendar"
@@ -323,7 +373,7 @@ export function TaskSidebar({
           <span>Tasks</span>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 400, cursor: "pointer" }}>
             <input type="checkbox" checked={showDone} onChange={onToggleShowDone} />
-            <span>Done</span>
+            <span>Show done</span>
           </label>
         </div>
 
@@ -533,6 +583,20 @@ export function TaskSidebar({
                     <CornerDownRight size={11} />
                   </span>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon row-menu-trigger"
+                  style={{ width: 20, height: 20, flexShrink: 0 }}
+                  aria-label={`Actions for ${task.title}`}
+                  title="Quick actions"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onTaskContextMenu(task, r.right, r.bottom);
+                  }}
+                >
+                  <MoreVertical size={12} />
+                </button>
               </div>
             );
           })}
@@ -543,14 +607,33 @@ export function TaskSidebar({
           )}
         </div>
 
+        {parsedSidebarNlp && (
+          <div className="nl-preview-chips" aria-label="Detected fields">
+            {parsedSidebarNlp.chips.map((chip) => (
+              <span key={`${chip.key}-${chip.label}`} className="chip nl-chip">
+                {chip.label}
+              </span>
+            ))}
+            <button
+              type="button"
+              className="chip nl-chip-dismiss"
+              onClick={() => setNlpDismissed(true)}
+            >
+              Literal
+            </button>
+          </div>
+        )}
         <form className="quick-add-form" onSubmit={handleAddTask}>
           <input
             type="text"
             className="input"
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Add a task..."
+            placeholder="Add a task... (tomorrow !high)"
             value={newTaskTitle}
-            onChange={(e) => setNewTaskTitle(e.target.value)}
+            onChange={(e) => {
+              setNewTaskTitle(e.target.value);
+              setNlpDismissed(false);
+            }}
             aria-label="New task title"
           />
           <button type="submit" className="btn btn-primary btn-icon" aria-label="Add task">
@@ -562,9 +645,11 @@ export function TaskSidebar({
       {editingCal && (
         <div className="modal-backdrop" onClick={() => setEditingCal(null)}>
           <div
+            ref={editCalModalRef}
             className="modal"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
+            aria-modal="true"
             aria-label="Edit calendar"
           >
             <div className="modal-header">
@@ -600,18 +685,7 @@ export function TaskSidebar({
                 </label>
                 <div className="field">
                   <span className="field-label">Color</span>
-                  <div className="swatch-grid">
-                    {EVENT_PALETTE.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        aria-label={c.name}
-                        className={`swatch-btn ${editCalColor.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
-                        style={{ background: c.hex }}
-                        onClick={() => setEditCalColor(c.hex)}
-                      />
-                    ))}
-                  </div>
+                  <ColorSwatchRow selectedHex={editCalColor} onSelect={setEditCalColor} size={24} />
                 </div>
                 {confirmDeleteCal && (
                   <div className="preview-box" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useModalA11y } from "../utils/modalA11y";
 import { describeRrule } from "../utils/rrule";
 
 interface RecurrenceModalProps {
@@ -19,6 +20,8 @@ const WEEKDAYS = [
 ];
 
 export function RecurrenceModal({ initialRrule, onSave, onClose }: RecurrenceModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalA11y(true, modalRef, onClose);
   const parsed = useMemo(() => {
     const map: Record<string, string> = {};
     if (initialRrule) {
@@ -66,7 +69,14 @@ export function RecurrenceModal({ initialRrule, onSave, onClose }: RecurrenceMod
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Recurrence rule">
+      <div
+        ref={modalRef}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Recurrence rule"
+      >
         <div className="modal-header">
           <span>Repeat schedule</span>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">

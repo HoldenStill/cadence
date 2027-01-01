@@ -15,6 +15,8 @@ import {
   Kanban,
   List,
   ListChecks,
+  MoreVertical,
+  Pencil,
   Plus,
   Repeat,
   Search,
@@ -38,6 +40,7 @@ import type {
 import { EVENT_PALETTE, PRIORITY_LABELS } from "../types";
 import { describeTaskRepeat, formatEstimate } from "../utils/rrule";
 import { canNestTaskUnder } from "../utils/drag";
+import { parseQuickAdd } from "../utils/nlpQuickAdd";
 
 export type TasksNavState =
   | { kind: "smart"; key: SmartListKey }
@@ -119,15 +122,22 @@ export const TasksView = memo(function TasksView({
   notify,
 }: TasksViewProps) {
   const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState<TaskSortKey>("due_date");
+  const [listSortBy, setListSortBy] = useState<TaskSortKey>("due_date");
+  const [kanbanSortBy, setKanbanSortBy] = useState<TaskSortKey>("manual");
+  const sortBy = layout === "kanban" ? kanbanSortBy : listSortBy;
+  const setSortBy = (next: TaskSortKey) => {
+    if (layout === "kanban") setKanbanSortBy(next);
+    else setListSortBy(next);
+  };
   const [groupBy, setGroupBy] = useState<TaskGroupKey>("none");
   const [quickTitle, setQuickTitle] = useState("");
+  const [nlpDismissed, setNlpDismissed] = useState(false);
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const hasActiveFilters = Boolean(
     search.trim() ||
-      sortBy !== "due_date" ||
+      (layout === "kanban" ? kanbanSortBy !== "manual" : listSortBy !== "due_date") ||
       groupBy !== "none" ||
       taskViewMode !== "tree" ||
       layout !== "list",
@@ -145,10 +155,18 @@ export const TasksView = memo(function TasksView({
   const [buckets, setBuckets] = useState<BucketItem[]>([]);
   const [kanbanMap, setKanbanMap] = useState<Record<string, number[]>>({});
   const [newBucketTitle, setNewBucketTitle] = useState("");
+  const [editingBucketId, setEditingBucketId] = useState<number | null>(null);
+  const [editBucketTitle, setEditBucketTitle] = useState("");
+  const [confirmDeleteBucketId, setConfirmDeleteBucketId] = useState<number | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
   const [dragOverSubtaskTargetId, setDragOverSubtaskTargetId] = useState<number | null>(null);
   const [dragOverBucketId, setDragOverBucketId] = useState<number | null>(null);
+  const [dragOverCardTarget, setDragOverCardTarget] = useState<{
+    bucketId: number;
+    taskId: number;
+    position: "before" | "after";
+  } | null>(null);
   const [collapsedBuckets, setCollapsedBuckets] = useState<Set<number>>(() => new Set());
   const [isMobile, setIsMobile] = useState<boolean>(
     () => typeof window !== "undefined" && window.innerWidth <= 768,
@@ -188,6 +206,12 @@ export const TasksView = memo(function TasksView({
   const today = useMemo(() => getTodayStr(), []);
   const inboxProject = projects.find((p) => p.title.toLowerCase() === "inbox") || projects[0];
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  const parsedQuickNlp = useMemo(() => {
+    if (!quickTitle.trim() || nlpDismissed) return null;
+    const res = parseQuickAdd(quickTitle, "task", projects, [], 60, new Date(), labels);
+    return res.chips.length > 0 && res.cleanTitle.length > 0 ? res : null;
+  }, [quickTitle, nlpDismissed, projects, labels]);
 
   const activeProjectId =
     navMode.kind === "project"
@@ -277,6 +301,7 @@ export const TasksView = memo(function TasksView({
     }
 
     return [...list].sort((a, b) => {
+      if (sortBy === "manual") return 0;
       if (sortBy === "priority") return (b.priority || 0) - (a.priority || 0);
       if (sortBy === "title") return a.title.localeCompare(b.title);
       if (sortBy === "created") return (b.created || "").localeCompare(a.created || "");
@@ -376,29 +401,33 @@ export const TasksView = memo(function TasksView({
 
   async function handleQuickAdd(e: FormEvent) {
     e.preventDefault();
-    const trimmed = quickTitle.trim();
-    if (!trimmed) return;
+    const raw = quickTitle.trim();
+    if (!raw) return;
+    const parsed = parsedQuickNlp;
+    const titleToUse = parsed ? parsed.cleanTitle : raw;
     setQuickTitle("");
+    setNlpDismissed(false);
     const tempId = -Date.now();
-    const due = navMode.kind === "smart" && navMode.key === "today" ? today : null;
-    const isFav = navMode.kind === "smart" && navMode.key === "favorites";
-    const lblItems =
-      navMode.kind === "label" ? labels.filter((l) => l.id === navMode.labelId) : [];
-    const targetProject = activeProjectId ?? inboxProject?.id ?? 1;
+    const due = parsed?.dueDate ?? (navMode.kind === "smart" && navMode.key === "today" ? today : null);
+    const isFav = Boolean(parsed?.isFavorite) || (navMode.kind === "smart" && navMode.key === "favorites");
+    const baseLabelIds = navMode.kind === "label" ? [navMode.labelId] : [];
+    const mergedLabelIds = Array.from(new Set([...baseLabelIds, ...(parsed?.labelIds || [])]));
+    const lblItems = labels.filter((l) => mergedLabelIds.includes(l.id));
+    const targetProject = parsed?.projectId ?? activeProjectId ?? inboxProject?.id ?? 1;
     onOptimisticTaskCreate({
       id: tempId,
-      title: trimmed,
+      title: titleToUse,
       description: null,
       done: false,
       project_id: targetProject,
-      priority: 0,
+      priority: parsed?.priority ?? 0,
       due_date: due,
       hex_color: null,
       is_favorite: isFav,
       repeat_after: 0,
       repeat_mode: 0,
       bucket_id: 0,
-      estimate_minutes: null,
+      estimate_minutes: parsed?.durationMinutes ?? null,
       parent_task_id: null,
       parent_task_title: null,
       created: new Date().toISOString(),
@@ -410,11 +439,13 @@ export const TasksView = memo(function TasksView({
     notify("Task added");
     try {
       const created = await api.createTask({
-        title: trimmed,
-        project_id: activeProjectId,
+        title: titleToUse,
+        project_id: parsed?.projectId ?? activeProjectId,
         due_date: due,
+        priority: parsed?.priority,
         is_favorite: isFav,
-        label_ids: navMode.kind === "label" ? [navMode.labelId] : undefined,
+        estimate_minutes: parsed?.durationMinutes ?? null,
+        label_ids: mergedLabelIds.length > 0 ? mergedLabelIds : undefined,
       });
       onOptimisticTaskReplace(tempId, created);
       if (layout === "kanban" && activeProjectId) void refreshKanban();
@@ -468,10 +499,95 @@ export const TasksView = memo(function TasksView({
   async function handleAddBucket(e: FormEvent) {
     e.preventDefault();
     if (!activeProjectId || !newBucketTitle.trim()) return;
-    await api.createProjectBucket(activeProjectId, newBucketTitle.trim());
-    setNewBucketTitle("");
-    await refreshKanban();
-    notify("Column added");
+    try {
+      await api.createProjectBucket(activeProjectId, newBucketTitle.trim());
+      setNewBucketTitle("");
+      await refreshKanban();
+      notify("Column added");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to add column");
+    }
+  }
+
+  async function handleRenameBucket(bucket: BucketItem) {
+    const trimmed = editBucketTitle.trim();
+    setEditingBucketId(null);
+    if (!activeProjectId || !trimmed || trimmed === bucket.title) return;
+    const prev = buckets;
+    setBuckets((cur) => cur.map((b) => (b.id === bucket.id ? { ...b, title: trimmed } : b)));
+    try {
+      await api.updateProjectBucket(activeProjectId, bucket.id, { title: trimmed });
+      notify(`Renamed column to "${trimmed}"`);
+    } catch (err) {
+      setBuckets(prev);
+      notify(err instanceof Error ? err.message : "Failed to rename column");
+    }
+  }
+
+  async function handleDeleteBucket(bucket: BucketItem) {
+    if (!activeProjectId) return;
+    setConfirmDeleteBucketId(null);
+    try {
+      await api.deleteProjectBucket(activeProjectId, bucket.id);
+      await refreshKanban();
+      notify(`Deleted column "${bucket.title}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to delete column");
+    }
+  }
+
+  async function handleReorderCard(
+    bucket: BucketItem,
+    targetTaskId: number,
+    position: "before" | "after",
+    rawDataId?: string,
+  ) {
+    setDragOverCardTarget(null);
+    setDragOverBucketId(null);
+    const movingId = draggedTaskId ?? (rawDataId ? Number(rawDataId) : null);
+    setDraggedTaskId(null);
+    onTaskDragChange?.(null);
+    if (!activeProjectId || movingId === null || Number.isNaN(movingId) || movingId === targetTaskId) {
+      return;
+    }
+    if (kanbanSortBy !== "manual") {
+      notify("Switch sort to Manual to reorder cards");
+      return;
+    }
+    const existingIds = (kanbanMap[String(bucket.id)] || []).filter((id) => id !== movingId);
+    const bucketTaskIds = filteredTasks
+      .filter((t) => {
+        const mapped = taskBucketLookup.get(t.id) || t.bucket_id;
+        return mapped === bucket.id || (!mapped && buckets[0]?.id === bucket.id);
+      })
+      .map((t) => t.id)
+      .filter((id) => id !== movingId);
+    // Merge existing mapped order with any unmapped tasks in this column
+    const baseOrder = [...existingIds];
+    for (const id of bucketTaskIds) {
+      if (!baseOrder.includes(id)) baseOrder.push(id);
+    }
+    const targetIdx = baseOrder.indexOf(targetTaskId);
+    if (targetIdx === -1) return;
+    const insertIdx = position === "after" ? targetIdx + 1 : targetIdx;
+    baseOrder.splice(insertIdx, 0, movingId);
+
+    const prevMap = kanbanMap;
+    setKanbanMap((prev) => {
+      const next: Record<string, number[]> = {};
+      for (const [k, ids] of Object.entries(prev)) {
+        next[k] = ids.filter((id) => id !== movingId);
+      }
+      next[String(bucket.id)] = baseOrder;
+      return next;
+    });
+    try {
+      const updatedMap = await api.reorderBucketTasks(activeProjectId, bucket.id, baseOrder);
+      setKanbanMap(updatedMap);
+    } catch (err) {
+      setKanbanMap(prevMap);
+      notify(err instanceof Error ? err.message : "Failed to reorder card");
+    }
   }
 
   async function moveTaskToBucket(taskId: number, bucket: BucketItem) {
@@ -515,12 +631,13 @@ export const TasksView = memo(function TasksView({
     );
   }
 
-  async function handleDropOnBucket(bucket: BucketItem) {
+  async function handleDropOnBucket(bucket: BucketItem, rawDataId?: string) {
     setDragOverBucketId(null);
-    if (!draggedTaskId) return;
-    const taskId = draggedTaskId;
+    setDragOverCardTarget(null);
+    const taskId = draggedTaskId ?? (rawDataId ? Number(rawDataId) : null);
     setDraggedTaskId(null);
     onTaskDragChange?.(null);
+    if (taskId === null || Number.isNaN(taskId)) return;
     await moveTaskToBucket(taskId, bucket);
   }
 
@@ -605,13 +722,13 @@ export const TasksView = memo(function TasksView({
     }
   }
 
-  async function handleDropOnProject(project: ProjectInfo) {
+  async function handleDropOnProject(project: ProjectInfo, rawDataId?: string) {
     setDragOverProjectId(null);
     setDragOverSubtaskTargetId(null);
-    if (!draggedTaskId) return;
-    const taskId = draggedTaskId;
+    const taskId = draggedTaskId ?? (rawDataId ? Number(rawDataId) : null);
     setDraggedTaskId(null);
     onTaskDragChange?.(null);
+    if (taskId === null || Number.isNaN(taskId)) return;
     const task = tasks.find((t) => t.id === taskId);
     if (!task || task.project_id === project.id) return;
     await onOptimisticTaskPatch(
@@ -679,6 +796,7 @@ export const TasksView = memo(function TasksView({
                 className={`nav-row ${navMode.kind === "smart" && navMode.key === key ? "active" : ""}`}
                 onClick={() => {
                   onChangeNavMode({ kind: "smart", key });
+                  if (layout === "kanban" && key !== "inbox") onChangeLayout("list");
                   onCloseMobileNav?.();
                 }}
               >
@@ -707,6 +825,7 @@ export const TasksView = memo(function TasksView({
             {projects.map((p) => (
               <div
                 key={p.id}
+                data-project-id={String(p.id)}
                 className={`nav-row ${navMode.kind === "project" && navMode.projectId === p.id ? "active" : ""} ${dragOverProjectId === p.id ? "drop-target" : ""}`}
                 onClick={() => {
                   onChangeNavMode({ kind: "project", projectId: p.id });
@@ -720,14 +839,22 @@ export const TasksView = memo(function TasksView({
                 }}
                 onDragOver={(e) => {
                   e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
                   if (dragOverProjectId !== p.id) setDragOverProjectId(p.id);
                 }}
-                onDragLeave={() => {
-                  if (dragOverProjectId === p.id) setDragOverProjectId(null);
+                onDragLeave={(e) => {
+                  if (
+                    dragOverProjectId === p.id &&
+                    !e.currentTarget.contains(e.relatedTarget as Node | null)
+                  ) {
+                    setDragOverProjectId(null);
+                  }
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  void handleDropOnProject(p);
+                  e.stopPropagation();
+                  const raw = e.dataTransfer.getData("text/plain") || undefined;
+                  void handleDropOnProject(p, raw);
                 }}
                 role="button"
                 tabIndex={0}
@@ -739,20 +866,22 @@ export const TasksView = memo(function TasksView({
                 <span className="nav-count tabular">
                   {tasks.filter((t) => !t.done && t.project_id === p.id).length}
                 </span>
-                {p.title.toLowerCase() !== "inbox" && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon row-hover-action"
-                    style={{ width: 20, height: 20 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleDeleteProject(p);
-                    }}
-                    aria-label={`Delete project ${p.title}`}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                )}
+                <span className="row-action-slot">
+                  {p.title.toLowerCase() !== "inbox" && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon row-hover-action"
+                      style={{ width: 20, height: 20 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteProject(p);
+                      }}
+                      aria-label={`Delete project ${p.title}`}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </span>
               </div>
             ))}
           </div>
@@ -909,6 +1038,7 @@ export const TasksView = memo(function TasksView({
               onChange={(e) => setSortBy(e.target.value as TaskSortKey)}
               aria-label="Sort tasks"
             >
+              {layout === "kanban" && <option value="manual">Sort: Manual</option>}
               <option value="due_date">Sort: Due date</option>
               <option value="priority">Sort: Priority</option>
               <option value="title">Sort: Title</option>
@@ -987,7 +1117,10 @@ export const TasksView = memo(function TasksView({
                 role="tab"
                 aria-selected={active}
                 className={`mobile-smart-chip ${active ? "active" : ""}`}
-                onClick={() => onChangeNavMode({ kind: "smart", key })}
+                onClick={() => {
+                  onChangeNavMode({ kind: "smart", key });
+                  if (layout === "kanban") onChangeLayout("list");
+                }}
               >
                 <span>{label}</span>
                 {count > 0 && <span className="mobile-smart-chip-count tabular">{count}</span>}
@@ -996,28 +1129,65 @@ export const TasksView = memo(function TasksView({
           })}
         </div>
 
-        <form className="tasks-quick-bar" onSubmit={handleQuickAdd}>
-          <Plus size={15} style={{ color: "var(--text-muted)" }} />
-          <input
-            type="text"
-            placeholder={`Add a task to ${headerTitle}...`}
-            value={quickTitle}
-            onChange={(e) => setQuickTitle(e.target.value)}
-          />
-          <button type="submit" className="btn btn-primary" style={{ height: 28 }}>
-            Add task
-          </button>
-        </form>
+        {!(navMode.kind === "smart" && navMode.key === "completed") && (
+          <div className="tasks-quick-bar-wrap">
+            <form className="tasks-quick-bar" onSubmit={handleQuickAdd}>
+              <Plus size={15} style={{ color: "var(--text-muted)" }} />
+              <input
+                type="text"
+                placeholder={`Add a task to ${headerTitle}... (e.g. tomorrow !high @label #Project)`}
+                value={quickTitle}
+                onChange={(e) => {
+                  setQuickTitle(e.target.value);
+                  setNlpDismissed(false);
+                }}
+              />
+              <button type="submit" className="btn btn-primary" style={{ height: 28 }}>
+                Add task
+              </button>
+            </form>
+            {parsedQuickNlp && (
+              <div className="nl-preview-chips nl-preview-chips-bar" aria-label="Detected fields">
+                {parsedQuickNlp.chips.map((chip) => (
+                  <span key={`${chip.key}-${chip.label}`} className="chip nl-chip">
+                    {chip.label}
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="chip nl-chip-dismiss"
+                  onClick={() => setNlpDismissed(true)}
+                >
+                  Keep literal
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {layout === "kanban" ? (
           activeProjectId ? (
             <div ref={kanbanBoardRef} className={`kanban-board ${isMobile ? "is-vertical" : ""}`}>
               {buckets.map((bucket, idx) => {
-                const colTasks = filteredTasks.filter((t) => {
+                const rawColTasks = filteredTasks.filter((t) => {
                   const mappedBucket = taskBucketLookup.get(t.id) || t.bucket_id;
                   return mappedBucket ? mappedBucket === bucket.id : idx === 0;
                 });
+                const orderIds = kanbanMap[String(bucket.id)] || [];
+                const colTasks =
+                  sortBy === "manual"
+                    ? [...rawColTasks].sort((a, b) => {
+                        const ia = orderIds.indexOf(a.id);
+                        const ib = orderIds.indexOf(b.id);
+                        if (ia === -1 && ib === -1) return 0;
+                        if (ia === -1) return 1;
+                        if (ib === -1) return -1;
+                        return ia - ib;
+                      })
+                    : rawColTasks;
                 const isBucketCollapsed = isMobile && collapsedBuckets.has(bucket.id);
+                const isEditingThis = editingBucketId === bucket.id;
+                const isConfirmingDel = confirmDeleteBucketId === bucket.id;
                 return (
                   <div
                     key={bucket.id}
@@ -1027,18 +1197,24 @@ export const TasksView = memo(function TasksView({
                       e.preventDefault();
                       if (dragOverBucketId !== bucket.id) setDragOverBucketId(bucket.id);
                     }}
-                    onDragLeave={() => {
-                      if (dragOverBucketId === bucket.id) setDragOverBucketId(null);
+                    onDragLeave={(e) => {
+                      if (
+                        dragOverBucketId === bucket.id &&
+                        !e.currentTarget.contains(e.relatedTarget as Node | null)
+                      ) {
+                        setDragOverBucketId(null);
+                      }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      void handleDropOnBucket(bucket);
+                      const raw = e.dataTransfer.getData("text/plain") || undefined;
+                      void handleDropOnBucket(bucket, raw);
                     }}
                   >
                     <div
                       className="kanban-col-header"
                       onClick={() => {
-                        if (!isMobile) return;
+                        if (!isMobile || isEditingThis) return;
                         setCollapsedBuckets((prev) => {
                           const next = new Set(prev);
                           if (next.has(bucket.id)) next.delete(bucket.id);
@@ -1047,17 +1223,117 @@ export const TasksView = memo(function TasksView({
                         });
                       }}
                     >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {isMobile &&
-                          (isBucketCollapsed ? (
-                            <ChevronRight size={15} />
-                          ) : (
-                            <ChevronDown size={15} />
-                          ))}
-                        <span>{bucket.title}</span>
-                      </span>
-                      <span className="nav-count tabular">{colTasks.length}</span>
+                      {isEditingThis ? (
+                        <form
+                          style={{ display: "flex", gap: 4, flex: 1, minWidth: 0 }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameBucket(bucket);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            className="input input-full"
+                            style={{ height: 24, fontSize: 12.5 }}
+                            value={editBucketTitle}
+                            onChange={(e) => setEditBucketTitle(e.target.value)}
+                            onBlur={() => void handleRenameBucket(bucket)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setEditingBucketId(null);
+                            }}
+                            autoFocus
+                          />
+                        </form>
+                      ) : (
+                        <span
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}
+                          onDoubleClick={(e) => {
+                            if (isMobile) return;
+                            e.stopPropagation();
+                            setEditingBucketId(bucket.id);
+                            setEditBucketTitle(bucket.title);
+                          }}
+                        >
+                          {isMobile &&
+                            (isBucketCollapsed ? (
+                              <ChevronRight size={15} />
+                            ) : (
+                              <ChevronDown size={15} />
+                            ))}
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {bucket.title}
+                          </span>
+                        </span>
+                      )}
+                      <div className="kanban-col-actions" onClick={(e) => e.stopPropagation()}>
+                        <span className="nav-count tabular">{colTasks.length}</span>
+                        {!isEditingThis && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon row-hover-action"
+                            style={{ width: 20, height: 20 }}
+                            aria-label={`Rename column ${bucket.title}`}
+                            title="Rename column"
+                            onClick={() => {
+                              setEditingBucketId(bucket.id);
+                              setEditBucketTitle(bucket.title);
+                            }}
+                          >
+                            <Pencil size={11} />
+                          </button>
+                        )}
+                        {buckets.length > 1 && !isEditingThis && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon row-hover-action"
+                            style={{ width: 20, height: 20 }}
+                            aria-label={`Delete column ${bucket.title}`}
+                            title="Delete column"
+                            onClick={() => {
+                              if (colTasks.length === 0) void handleDeleteBucket(bucket);
+                              else setConfirmDeleteBucketId((cur) => (cur === bucket.id ? null : bucket.id));
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    {isConfirmingDel && (
+                      <div
+                        style={{
+                          padding: "8px 10px",
+                          fontSize: 11.5,
+                          borderBottom: "1px solid var(--border-subtle)",
+                          background: "color-mix(in srgb, var(--danger) 10%, transparent)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 6,
+                        }}
+                      >
+                        <span>Delete column? ({colTasks.length} kept)</span>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ height: 22, fontSize: 11, padding: "0 6px" }}
+                            onClick={() => setConfirmDeleteBucketId(null)}
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ height: 22, fontSize: 11, padding: "0 6px" }}
+                            onClick={() => void handleDeleteBucket(bucket)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {!isBucketCollapsed && (
                     <div className="kanban-col-body">
                       {colTasks.map((task) => {
@@ -1068,10 +1344,16 @@ export const TasksView = memo(function TasksView({
                               background: `color-mix(in srgb, ${task.hex_color} 10%, var(--bg-canvas))`,
                             }
                           : undefined;
+                        const dropPos =
+                          kanbanSortBy === "manual" &&
+                          dragOverCardTarget?.bucketId === bucket.id &&
+                          dragOverCardTarget.taskId === task.id
+                            ? dragOverCardTarget.position
+                            : null;
                         return (
                           <div
                             key={task.id}
-                            className={`kanban-card ${touchDrag?.task.id === task.id ? "is-touch-dragging" : ""}`}
+                            className={`kanban-card ${touchDrag?.task.id === task.id ? "is-touch-dragging" : ""} ${dropPos ? `drop-line-${dropPos}` : ""}`}
                             style={cardStyle}
                             draggable={!isMobile}
                             onDragStart={(e) => {
@@ -1084,8 +1366,36 @@ export const TasksView = memo(function TasksView({
                             onDragEnd={() => {
                               setDraggedTaskId(null);
                               setDragOverBucketId(null);
+                              setDragOverCardTarget(null);
                               setDragOverProjectId(null);
                               onTaskDragChange?.(null);
+                            }}
+                            onDragOver={(e) => {
+                              if (isMobile || kanbanSortBy !== "manual") return;
+                              if (draggedTaskId === task.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const pos: "before" | "after" =
+                                e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+                              if (
+                                dragOverCardTarget?.bucketId !== bucket.id ||
+                                dragOverCardTarget?.taskId !== task.id ||
+                                dragOverCardTarget?.position !== pos
+                              ) {
+                                setDragOverCardTarget({ bucketId: bucket.id, taskId: task.id, position: pos });
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (isMobile || kanbanSortBy !== "manual") return;
+                              if (draggedTaskId === task.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const pos: "before" | "after" =
+                                e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+                              const raw = e.dataTransfer.getData("text/plain") || undefined;
+                              void handleReorderCard(bucket, task.id, pos, raw);
                             }}
                             onClick={() => onSelectTask(task)}
                             onContextMenu={(e) => {
@@ -1432,6 +1742,19 @@ export const TasksView = memo(function TasksView({
                               }}
                             >
                               <Trash2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              title="More actions"
+                              aria-label={`More actions for ${task.title}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const r = e.currentTarget.getBoundingClientRect();
+                                onTaskContextMenu(task, r.right, r.bottom);
+                              }}
+                            >
+                              <MoreVertical size={14} />
                             </button>
                           </div>
                         </div>

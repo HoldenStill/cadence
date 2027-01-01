@@ -5,18 +5,20 @@ import { isPointInDeleteZone } from "../utils/drag";
 interface DragDeleteZoneProps {
   active: boolean;
   label?: string;
-  onDropDelete: () => void;
+  onDropDelete: (droppedId?: string) => void;
 }
 
 export function DragDeleteZone({ active, label = "Release to delete", onDropDelete }: DragDeleteZoneProps) {
   const [hovered, setHovered] = useState(false);
   const activeRef = useRef(active);
+  const dragDepthRef = useRef(0);
   activeRef.current = active;
 
   // Also track pointer position so FullCalendar's pointer-based event dragging activates hover cleanly
   useEffect(() => {
     if (!active) {
       setHovered(false);
+      dragDepthRef.current = 0;
       return;
     }
     function onPointerMove(e: PointerEvent) {
@@ -40,17 +42,27 @@ export function DragDeleteZone({ active, label = "Release to delete", onDropDele
           animate={{ opacity: 1, y: 0, scale: hovered ? 1.05 : 1 }}
           exit={{ opacity: 0, y: 14, scale: 0.92 }}
           transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            dragDepthRef.current += 1;
+            setHovered(true);
+          }}
           onDragOver={(e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = "move";
             if (!hovered) setHovered(true);
           }}
-          onDragLeave={() => setHovered(false)}
+          onDragLeave={() => {
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) setHovered(false);
+          }}
           onDrop={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            dragDepthRef.current = 0;
             setHovered(false);
-            onDropDelete();
+            const raw = e.dataTransfer.getData("text/plain") || undefined;
+            onDropDelete(raw);
           }}
         >
           <svg

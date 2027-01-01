@@ -16,7 +16,16 @@ import {
   TASK_REMINDER_PRESETS,
 } from "../types";
 import { describeRrule, TASK_REPEAT_PRESETS, toLocalDateTimeInput } from "../utils/rrule";
+import { ColorSwatchRow } from "./ColorSwatchRow";
 import { RecurrenceModal } from "./RecurrenceModal";
+
+function shiftYmd(ymd: string, deltaDays: number): string {
+  const m = ymd.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return ymd.slice(0, 10);
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
 
 export type DrawerSelection =
   | { kind: "new-event"; start: string; end: string; allDay: boolean }
@@ -28,6 +37,7 @@ interface InspectorDrawerProps {
   calendars: CalendarInfo[];
   projects: ProjectInfo[];
   labels: LabelItem[];
+  defaultCalendarId?: string;
   onClose: () => void;
   onRefreshTasks: () => Promise<void>;
   onCreateEvent: (payload: {
@@ -40,6 +50,7 @@ interface InspectorDrawerProps {
     color_hex: string;
     description: string | null;
     location: string | null;
+    notes_md?: string | null;
     reminder_minutes: number[];
   }) => Promise<void>;
   onSaveEvent: (
@@ -48,6 +59,7 @@ interface InspectorDrawerProps {
       title: string;
       start_datetime: string;
       end_datetime: string;
+      target_calendar_id?: string | null;
       all_day: boolean;
       rrule: string | null;
       color_hex: string;
@@ -75,6 +87,7 @@ interface InspectorDrawerProps {
       repeat_mode: number;
       estimate_minutes: number;
       reminders: TaskReminder[];
+      cascade_subtasks_project?: boolean;
     },
   ) => Promise<void>;
   onSelectTaskById?: (taskId: number) => void;
@@ -88,6 +101,7 @@ export function InspectorDrawer({
   calendars,
   projects,
   labels,
+  defaultCalendarId,
   onClose,
   onRefreshTasks,
   onCreateEvent,
@@ -122,6 +136,7 @@ export function InspectorDrawer({
     <EventInspector
       selection={selection}
       calendars={calendars}
+      defaultCalendarId={defaultCalendarId}
       onClose={onClose}
       onCreate={onCreateEvent}
       onSave={onSaveEvent}
@@ -135,6 +150,7 @@ export function InspectorDrawer({
 function EventInspector({
   selection,
   calendars,
+  defaultCalendarId,
   onClose,
   onCreate,
   onSave,
@@ -144,6 +160,7 @@ function EventInspector({
 }: {
   selection: Extract<DrawerSelection, { kind: "new-event" | "event" }>;
   calendars: CalendarInfo[];
+  defaultCalendarId?: string;
   onClose: () => void;
   onCreate: InspectorDrawerProps["onCreateEvent"];
   onSave: InspectorDrawerProps["onSaveEvent"];
@@ -158,18 +175,32 @@ function EventInspector({
   const isReadOnlyEvent = Boolean(sourceCalendar?.read_only);
   const writableCalendars = calendars.filter((c) => !c.read_only);
   const [title, setTitle] = useState(existing?.title || "");
-  const [calendarId, setCalendarId] = useState(
-    existing?.calendar_id || writableCalendars[0]?.id || calendars[0]?.id || "",
-  );
-  const [allDay, setAllDay] = useState(
-    existing ? existing.all_day : selection.kind === "new-event" ? selection.allDay : false,
-  );
+  const preferredCal =
+    defaultCalendarId && writableCalendars.some((c) => c.id === defaultCalendarId)
+      ? defaultCalendarId
+      : writableCalendars[0]?.id || calendars[0]?.id || "";
+  const [calendarId, setCalendarId] = useState(existing?.calendar_id || preferredCal);
+  const initAllDay = existing
+    ? existing.all_day
+    : selection.kind === "new-event"
+      ? selection.allDay
+      : false;
+  const [allDay, setAllDay] = useState(initAllDay);
   const [start, setStart] = useState(
     toLocalDateTimeInput(selection.kind === "event" ? selection.event.start : selection.start),
   );
-  const [end, setEnd] = useState(
-    toLocalDateTimeInput(selection.kind === "event" ? selection.event.end : selection.end),
-  );
+  // RFC 5545 DTEND is exclusive for all-day events; convert to inclusive UI date on load.
+  const [end, setEnd] = useState(() => {
+    const rawStart = selection.kind === "event" ? selection.event.start : selection.start;
+    const rawEnd = selection.kind === "event" ? selection.event.end : selection.end;
+    if (initAllDay) {
+      const sYmd = rawStart.slice(0, 10);
+      const eYmd = rawEnd.slice(0, 10);
+      const inclusive = eYmd && eYmd > sYmd ? shiftYmd(eYmd, -1) : sYmd;
+      return `${inclusive}T10:00`;
+    }
+    return toLocalDateTimeInput(rawEnd);
+  });
   const [colorHex, setColorHex] = useState(existing?.color_hex || EVENT_PALETTE[0].hex);
   const [rrule, setRrule] = useState<string | null>(existing?.rrule || null);
   const [location, setLocation] = useState(existing?.location || "");
@@ -197,7 +228,9 @@ function EventInspector({
     let endIso: string;
     if (allDay) {
       startIso = start.slice(0, 10);
-      endIso = end.slice(0, 10);
+      const inclusiveEnd = end.slice(0, 10) >= startIso ? end.slice(0, 10) : startIso;
+      // Convert inclusive UI end date back to RFC 5545 exclusive DTEND
+      endIso = shiftYmd(inclusiveEnd, 1);
       if (!startIso || !endIso) return;
     } else {
       const sd = new Date(start);
@@ -212,6 +245,8 @@ function EventInspector({
         title: title.trim(),
         start_datetime: startIso,
         end_datetime: endIso,
+        target_calendar_id:
+          calendarId && calendarId !== existing.calendar_id ? calendarId : undefined,
         all_day: allDay,
         rrule,
         color_hex: colorHex,
@@ -231,6 +266,7 @@ function EventInspector({
         color_hex: colorHex,
         description: description || null,
         location: location || null,
+        notes_md: notesMd || null,
         reminder_minutes: reminderMinutes,
       });
     }
@@ -280,7 +316,7 @@ function EventInspector({
             />
           </label>
 
-          {!existing && writableCalendars.length > 0 && (
+          {!isReadOnlyEvent && writableCalendars.length > 0 && (
             <label className="field">
               <span className="field-label">Calendar</span>
               <select
@@ -313,22 +349,22 @@ function EventInspector({
             <span>All-day event</span>
           </label>
 
-          <div className="field-row">
+          <div className="field-row field-row-stack">
             <label className="field">
               <span className="field-label">Start</span>
               <input
                 type={allDay ? "date" : "datetime-local"}
-                className="input tabular"
+                className="input input-full tabular"
                 value={allDay ? start.slice(0, 10) : start}
                 onChange={(e) => setStart(e.target.value)}
                 required
               />
             </label>
             <label className="field">
-              <span className="field-label">End</span>
+              <span className="field-label">End{allDay ? " (inclusive)" : ""}</span>
               <input
                 type={allDay ? "date" : "datetime-local"}
-                className="input tabular"
+                className="input input-full tabular"
                 value={allDay ? end.slice(0, 10) : end}
                 onChange={(e) => setEnd(e.target.value)}
                 required
@@ -338,19 +374,7 @@ function EventInspector({
 
           <div className="field">
             <span className="field-label">Color</span>
-            <div className="swatch-grid">
-              {EVENT_PALETTE.map((c) => (
-                <button
-                  key={c.hex}
-                  type="button"
-                  aria-label={c.name}
-                  title={c.name}
-                  className={`swatch-btn ${colorHex.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
-                  style={{ background: c.hex }}
-                  onClick={() => setColorHex(c.hex)}
-                />
-              ))}
-            </div>
+            <ColorSwatchRow selectedHex={colorHex} onSelect={setColorHex} size={24} />
           </div>
 
           <div className="field">
@@ -405,23 +429,28 @@ function EventInspector({
               </div>
             )}
             {!isReadOnlyEvent && (
-              <select
-                className="select-compact"
-                value=""
-                aria-label="Add event reminder"
-                onChange={(e) => {
-                  if (e.target.value !== "") addEventReminder(Number(e.target.value));
-                }}
-              >
-                <option value="">+ Add reminder...</option>
-                {EVENT_REMINDER_PRESETS.filter((p) => !reminderMinutes.includes(p.minutes)).map(
-                  (p) => (
-                    <option key={p.minutes} value={String(p.minutes)}>
-                      {p.label}
-                    </option>
-                  ),
-                )}
-              </select>
+              <>
+                <select
+                  className="select-compact"
+                  value=""
+                  aria-label="Add event reminder"
+                  onChange={(e) => {
+                    if (e.target.value !== "") addEventReminder(Number(e.target.value));
+                  }}
+                >
+                  <option value="">+ Add reminder...</option>
+                  {EVENT_REMINDER_PRESETS.filter((p) => !reminderMinutes.includes(p.minutes)).map(
+                    (p) => (
+                      <option key={p.minutes} value={String(p.minutes)}>
+                        {p.label}
+                      </option>
+                    ),
+                  )}
+                </select>
+                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  Alerts trigger in open browser tabs (enable in Settings) or natively in Desktop/iOS.
+                </span>
+              </>
             )}
           </div>
 
@@ -446,17 +475,15 @@ function EventInspector({
             />
           </label>
 
-          {existing && (
-            <label className="field">
-              <span className="field-label">Private notes</span>
-              <textarea
-                className="textarea"
-                placeholder="Private notes..."
-                value={notesMd}
-                onChange={(e) => setNotesMd(e.target.value)}
-              />
-            </label>
-          )}
+          <label className="field">
+            <span className="field-label">Private notes</span>
+            <textarea
+              className="textarea"
+              placeholder="Private notes (overlay only, not synced to CalDAV)..."
+              value={notesMd}
+              onChange={(e) => setNotesMd(e.target.value)}
+            />
+          </label>
 
           {existing && existing.linked_tasks.length > 0 && (
             <div className="field">
@@ -577,6 +604,7 @@ function TaskInspector({
   });
   const [subtasks, setSubtasks] = useState(task.subtasks);
   const [newSubtask, setNewSubtask] = useState("");
+  const [cascadeSubtasks, setCascadeSubtasks] = useState(true);
   const [reminders, setReminders] = useState<TaskReminder[]>(task.reminders || []);
   const [customReminderAt, setCustomReminderAt] = useState("");
   const [attachedLabelIds, setAttachedLabelIds] = useState<number[]>(
@@ -622,6 +650,7 @@ function TaskInspector({
       repeat_mode: preset.mode,
       estimate_minutes: estimateMinutes,
       reminders,
+      cascade_subtasks_project: projectId !== task.project_id && subtasks.length > 0 && cascadeSubtasks,
     });
   }
 
@@ -649,7 +678,11 @@ function TaskInspector({
     if (!text) return;
     setSubtaskError(null);
     try {
-      const created = await api.createSubtask(task.id, text);
+      const created = await api.createSubtask(task.id, text, {
+        project_id: projectId,
+        hex_color: hexColor || undefined,
+        due_date: dueDate || undefined,
+      });
       setNewSubtask("");
       setSubtasks((prev) => [...prev, created]);
       await onRefreshTasks();
@@ -803,30 +836,24 @@ function TaskInspector({
 
           <div className="field">
             <span className="field-label">Color</span>
-            <div className="swatch-grid" style={{ alignItems: "center" }}>
-              {EVENT_PALETTE.map((c) => (
-                <button
-                  key={c.hex}
-                  type="button"
-                  aria-label={c.name}
-                  title={c.name}
-                  className={`swatch-btn ${hexColor.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
-                  style={{ background: c.hex }}
-                  onClick={() => setHexColor(c.hex)}
-                />
-              ))}
-              {hexColor && (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  style={{ height: 24, fontSize: 11.5 }}
-                  onClick={() => setHexColor("")}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
+            <ColorSwatchRow
+              selectedHex={hexColor}
+              onSelect={setHexColor}
+              onClear={hexColor ? () => setHexColor("") : undefined}
+              size={24}
+            />
           </div>
+
+          {projectId !== task.project_id && subtasks.length > 0 && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-muted)" }}>
+              <input
+                type="checkbox"
+                checked={cascadeSubtasks}
+                onChange={(e) => setCascadeSubtasks(e.target.checked)}
+              />
+              <span>Also move {subtasks.length} subtask{subtasks.length === 1 ? "" : "s"} to this project</span>
+            </label>
+          )}
 
           <label className="field">
             <span className="field-label">Repeat</span>
@@ -918,6 +945,9 @@ function TaskInspector({
                 Set a due date for relative reminders to trigger.
               </span>
             )}
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              Alerts trigger in open browser tabs (enable in Settings) or natively in Desktop/iOS.
+            </span>
           </div>
 
           {labels.length > 0 && (

@@ -145,21 +145,52 @@ export const CalendarView = memo(function CalendarView({
     [events],
   );
 
-  // Events grouped by local YYYY-MM-DD for Agenda view and mobile Month day-preview
+  // Events grouped by local YYYY-MM-DD (spanning multi-day events across every covered day)
   const eventsByDay = useMemo(() => {
-    const map = new Map<string, CalendarEventItem[]>();
+    type AgendaEntry = { ev: CalendarEventItem; dayIndex: number; totalDays: number };
+    const map = new Map<string, AgendaEntry[]>();
+    const addDaysYmd = (ymd: string, delta: number): string => {
+      const [y, m, d] = ymd.split("-").map(Number);
+      const dt = new Date(y, (m || 1) - 1, (d || 1) + delta);
+      return localYmd(dt);
+    };
+    const diffDays = (a: string, b: string): number => {
+      const [ay, am, ad] = a.split("-").map(Number);
+      const [by, bm, bd] = b.split("-").map(Number);
+      const utcA = Date.UTC(ay, (am || 1) - 1, ad || 1);
+      const utcB = Date.UTC(by, (bm || 1) - 1, bd || 1);
+      return Math.round((utcB - utcA) / 86_400_000);
+    };
     const sorted = [...events].sort((a, b) => {
       if (a.all_day !== b.all_day) return a.all_day ? -1 : 1;
       return a.start.localeCompare(b.start);
     });
     for (const ev of sorted) {
-      const key = ev.all_day
-        ? ev.start.slice(0, 10)
-        : Number.isNaN(new Date(ev.start).getTime())
-          ? ev.start.slice(0, 10)
-          : localYmd(new Date(ev.start));
-      if (!key) continue;
-      map.set(key, [...(map.get(key) || []), ev]);
+      if (ev.all_day) {
+        const startYmd = ev.start.slice(0, 10);
+        if (!startYmd) continue;
+        // RFC 5545 DTEND for all-day events is exclusive
+        const endRaw = ev.end ? ev.end.slice(0, 10) : "";
+        const span = Math.max(1, endRaw ? Math.min(diffDays(startYmd, endRaw), 62) : 1);
+        for (let i = 0; i < span; i++) {
+          const k = addDaysYmd(startYmd, i);
+          map.set(k, [...(map.get(k) || []), { ev, dayIndex: i + 1, totalDays: span }]);
+        }
+      } else {
+        const sDt = new Date(ev.start);
+        const startYmd = Number.isNaN(sDt.getTime()) ? ev.start.slice(0, 10) : localYmd(sDt);
+        if (!startYmd) continue;
+        const eDt = new Date(ev.end);
+        const endYmd =
+          !Number.isNaN(eDt.getTime()) && !Number.isNaN(sDt.getTime())
+            ? localYmd(new Date(eDt.getTime() - 1))
+            : startYmd;
+        const span = Math.max(1, Math.min(diffDays(startYmd, endYmd) + 1, 31));
+        for (let i = 0; i < span; i++) {
+          const k = addDaysYmd(startYmd, i);
+          map.set(k, [...(map.get(k) || []), { ev, dayIndex: i + 1, totalDays: span }]);
+        }
+      }
     }
     return map;
   }, [events]);
@@ -404,13 +435,17 @@ export const CalendarView = memo(function CalendarView({
     );
   }
 
-  function renderAgendaCard(ev: CalendarEventItem) {
+  function renderAgendaCard(
+    entry: { ev: CalendarEventItem; dayIndex: number; totalDays: number },
+    dayKey = "",
+  ) {
+    const { ev, dayIndex, totalDays } = entry;
     const color = ev.color_hex || "#5B8DEF";
     const hasLinks = ev.linked_total_count > 0;
     const isAllDone = ev.completion_state === "all_done";
     return (
       <div
-        key={`${ev.uid}::${ev.occurrence_start || ev.start}`}
+        key={`${dayKey}::${ev.uid}::${ev.occurrence_start || ev.start}`}
         className={`agenda-event-card ${isAllDone ? "is-done" : ""}`}
         style={{ "--agenda-color": color } as React.CSSProperties}
         onClick={() => onEventClick(ev)}
@@ -427,6 +462,11 @@ export const CalendarView = memo(function CalendarView({
         <div className="agenda-event-main">
           <div className="agenda-event-top">
             <span className="agenda-event-title">{ev.title}</span>
+            {totalDays > 1 && (
+              <span className="chip tabular" style={{ fontSize: 10.5, padding: "1px 6px", flexShrink: 0 }}>
+                Day {dayIndex}/{totalDays}
+              </span>
+            )}
             {ev.is_recurring && <Repeat size={12} style={{ color: "var(--text-muted)", flexShrink: 0 }} />}
           </div>
           <div className="agenda-event-meta tabular">
@@ -492,6 +532,7 @@ export const CalendarView = memo(function CalendarView({
           selectMirror
           droppable
           dayMaxEvents
+          scrollTime={`${String(settings.grid_start_hour ?? 6).padStart(2, "0")}:00:00`}
           firstDay={settings.week_start}
           timeZone={settings.force_timezone ? settings.timezone : "local"}
           businessHours={{
@@ -549,7 +590,7 @@ export const CalendarView = memo(function CalendarView({
           </div>
           <div className="mobile-month-agenda-list">
             {selectedDayEvents.length > 0 ? (
-              selectedDayEvents.map(renderAgendaCard)
+              selectedDayEvents.map((entry) => renderAgendaCard(entry, selectedMonthDay))
             ) : (
               <div className="agenda-empty-day">No events scheduled</div>
             )}
@@ -568,7 +609,7 @@ export const CalendarView = memo(function CalendarView({
                   <span className="nav-count tabular">{day.items.length}</span>
                 </div>
                 <div className="agenda-day-list">
-                  {day.items.map(renderAgendaCard)}
+                  {day.items.map((entry) => renderAgendaCard(entry, day.ymd))}
                 </div>
               </div>
             ))

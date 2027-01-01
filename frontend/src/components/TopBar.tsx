@@ -1,12 +1,14 @@
+import { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  HelpCircle,
   Menu,
   Moon,
   PanelLeft,
   Plus,
   Search,
-  Settings,
   Sun,
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -34,8 +36,16 @@ interface TopBarProps {
   onOpenCommand: () => void;
   onNewEvent: () => void;
   onToggleTheme: () => void;
-  onOpenSettings: () => void;
+  onOpenShortcuts?: () => void;
 }
+
+const ALL_CAL_VIEWS: readonly [CalendarViewMode, string][] = [
+  ["timeGridDay", "Day"],
+  ["timeGrid3Day", "3-Day"],
+  ["timeGridWeek", "Week"],
+  ["dayGridMonth", "Month"],
+  ["agenda", "Agenda"],
+];
 
 export function TopBar({
   mode,
@@ -55,9 +65,29 @@ export function TopBar({
   onOpenCommand,
   onNewEvent,
   onToggleTheme,
-  onOpenSettings,
+  onOpenShortcuts,
 }: TopBarProps) {
   const inDesktop = isTauriRuntime();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
 
   return (
     <header
@@ -117,7 +147,7 @@ export function TopBar({
             >
               <ChevronRight size={16} />
             </button>
-            <h1 className="current-range-title" style={{ margin: 0 }}>
+            <h1 className="current-range-title" style={{ margin: 0 }} title={title}>
               {title}
             </h1>
           </>
@@ -157,38 +187,76 @@ export function TopBar({
           <SyncStatusPill status={syncStatus} onClick={onOpenSyncSettings} />
         )}
         {mode === "calendar" && (
-          <div className="segmented" role="tablist" aria-label="Calendar view">
-            {(
-              [
-                ["timeGridDay", "Day"],
-                ["timeGridWeek", "Week"],
-                ["dayGridMonth", "Month"],
-              ] as const
-            ).map(([vKey, vLabel]) => (
+          <div className="segmented topbar-views-segmented" role="tablist" aria-label="Calendar view">
+            {ALL_CAL_VIEWS.map(([vKey, vLabel]) => {
+              const isSecondary = vKey === "timeGrid3Day" || vKey === "agenda";
+              return (
+                <button
+                  key={vKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === vKey}
+                  className={`${view === vKey ? "active segmented-animated" : "segmented-animated"} ${isSecondary ? "view-tab-secondary" : ""}`}
+                  onClick={() => onViewChange(vKey)}
+                >
+                  {view === vKey && (
+                    <motion.span
+                      layoutId="cal-view-pill"
+                      className="segmented-pill"
+                      transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                    />
+                  )}
+                  <span className="segmented-text">{vLabel}</span>
+                </button>
+              );
+            })}
+            <div ref={moreRef} className="topbar-more-views">
               <button
-                key={vKey}
                 type="button"
-                role="tab"
-                aria-selected={view === vKey}
-                className={view === vKey ? "active segmented-animated" : "segmented-animated"}
-                onClick={() => onViewChange(vKey)}
+                className={view === "timeGrid3Day" || view === "agenda" ? "active" : ""}
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+                style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
               >
-                {view === vKey && (
-                  <motion.span
-                    layoutId="cal-view-pill"
-                    className="segmented-pill"
-                    transition={{ type: "spring", stiffness: 480, damping: 36 }}
-                  />
-                )}
-                <span className="segmented-text">{vLabel}</span>
+                <span>
+                  {view === "timeGrid3Day" ? "3-Day" : view === "agenda" ? "Agenda" : "More"}
+                </span>
+                <ChevronDown size={12} />
               </button>
-            ))}
+              {moreOpen && (
+                <div className="topbar-more-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`context-menu-item ${view === "timeGrid3Day" ? "is-selected" : ""}`}
+                    onClick={() => {
+                      onViewChange("timeGrid3Day");
+                      setMoreOpen(false);
+                    }}
+                  >
+                    3-Day view <span className="kbd">3</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`context-menu-item ${view === "agenda" ? "is-selected" : ""}`}
+                    onClick={() => {
+                      onViewChange("agenda");
+                      setMoreOpen(false);
+                    }}
+                  >
+                    Agenda view <span className="kbd">A</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
         <button
           type="button"
-          className="btn hide-mobile"
+          className="btn hide-mobile topbar-cmd-btn"
           onClick={onOpenCommand}
           title="Command palette (Ctrl/Cmd+K)"
         >
@@ -198,13 +266,25 @@ export function TopBar({
 
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary topbar-new-btn"
           onClick={onNewEvent}
           aria-label="New event"
         >
           <Plus size={14} />
           <span className="hide-mobile">New event</span>
         </button>
+
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon hide-mobile"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Shortcuts & gestures (?)"
+          >
+            <HelpCircle size={15} />
+          </button>
+        )}
 
         <button
           type="button"
@@ -214,16 +294,6 @@ export function TopBar({
           title="Toggle dark/light theme"
         >
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon hide-mobile"
-          onClick={onOpenSettings}
-          aria-label="Settings"
-          title="Settings"
-        >
-          <Settings size={16} />
         </button>
 
         {inDesktop && <WindowControls />}

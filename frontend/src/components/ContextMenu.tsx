@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { motion } from "motion/react";
-import { EVENT_PALETTE } from "../types";
+import { ColorSwatchRow } from "./ColorSwatchRow";
 
 export interface ContextMenuItem {
   id: string;
@@ -53,8 +53,8 @@ export function ContextMenu({
     };
   }, [onClose]);
 
-  const left = Math.min(x, window.innerWidth - 230);
-  const top = Math.min(y, window.innerHeight - 320);
+  const left = Math.min(x, window.innerWidth - 246);
+  const top = Math.min(y, window.innerHeight - 360);
 
   return (
     <motion.div
@@ -88,35 +88,23 @@ export function ContextMenu({
       {colorRow && (
         <div className="context-menu-section">
           <div className="context-menu-label">Color</div>
-          <div className="context-menu-swatches">
-            {EVENT_PALETTE.slice(0, 7).map((c) => (
-              <button
-                key={c.hex}
-                type="button"
-                aria-label={c.name}
-                title={c.name}
-                className={`swatch-btn ${colorRow.selectedHex?.toUpperCase() === c.hex.toUpperCase() ? "selected" : ""}`}
-                style={{ width: 18, height: 18, background: c.hex }}
-                onClick={() => {
-                  colorRow.onSelect(c.hex);
-                  onClose();
-                }}
-              />
-            ))}
-            {colorRow.onClear && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ height: 20, padding: "0 4px", fontSize: 10.5 }}
-                onClick={() => {
-                  colorRow.onClear?.();
-                  onClose();
-                }}
-              >
-                Clear
-              </button>
-            )}
-          </div>
+          <ColorSwatchRow
+            className="context-menu-swatches"
+            size={18}
+            selectedHex={colorRow.selectedHex}
+            onSelect={(hex) => {
+              colorRow.onSelect(hex);
+              onClose();
+            }}
+            onClear={
+              colorRow.onClear
+                ? () => {
+                    colorRow.onClear?.();
+                    onClose();
+                  }
+                : undefined
+            }
+          />
         </div>
       )}
 

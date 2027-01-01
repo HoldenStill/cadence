@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { AlertCircle, Plus, RefreshCw, Rss, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -7,6 +7,8 @@ import type {
   IcsImportResult,
 } from "../types";
 import { EVENT_PALETTE } from "../types";
+import { useModalA11y } from "../utils/modalA11y";
+import { ColorSwatchRow } from "./ColorSwatchRow";
 
 interface ExternalCalendarsModalProps {
   calendars: CalendarInfo[];
@@ -31,6 +33,8 @@ export function ExternalCalendarsModal({
   onClose,
   notify,
 }: ExternalCalendarsModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalA11y(true, modalRef, onClose);
   const [tab, setTab] = useState<"subscribe" | "import">(initialTab);
   const [subs, setSubs] = useState<ExternalCalendarItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -157,10 +161,12 @@ export function ExternalCalendarsModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={modalRef}
         className="modal"
         style={{ maxWidth: 560, maxHeight: "88vh", display: "flex", flexDirection: "column" }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label="External calendars and ICS import"
       >
         <div className="modal-header">
@@ -256,18 +262,7 @@ export function ExternalCalendarsModal({
                   required
                 />
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                  <div className="color-swatches">
-                    {EVENT_PALETTE.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        className={`color-swatch ${subColor === c.hex ? "active" : ""}`}
-                        style={{ background: c.hex }}
-                        aria-label={c.name}
-                        onClick={() => setSubColor(c.hex)}
-                      />
-                    ))}
-                  </div>
+                  <ColorSwatchRow selectedHex={subColor} onSelect={setSubColor} size={20} />
                   <button type="submit" className="btn btn-primary" disabled={creating}>
                     <Plus size={14} />
                     {creating ? "Subscribing…" : "Add subscription"}
