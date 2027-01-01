@@ -8,7 +8,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from icalendar import Calendar
+from icalendar import Calendar, Event
 
 from cadence.auth import require_ui_auth
 from cadence.caldav_client import CalDAVClient
@@ -17,16 +17,17 @@ from cadence.deps import get_caldav, get_db, get_sync
 from cadence.models import ShareFeedCreate, ShareFeedOut, ShareFeedUpdate
 from cadence.sync_service import SyncService
 
-SENSITIVE_BUSY_PROPS = (
-    "DESCRIPTION",
-    "LOCATION",
-    "ATTENDEE",
-    "ORGANIZER",
-    "URL",
-    "COMMENT",
-    "ATTACH",
-    "CONTACT",
-    "CLASS",
+SAFE_BUSY_PROPS = (
+    "DTSTAMP",
+    "DTSTART",
+    "DTEND",
+    "DURATION",
+    "RRULE",
+    "RDATE",
+    "EXDATE",
+    "RECURRENCE-ID",
+    "STATUS",
+    "TRANSP",
 )
 
 api_router = APIRouter(
@@ -110,6 +111,7 @@ def _merge_share_ics(
         merged.add("x-apple-calendar-color", feed_color.upper())
 
     seen_tzids: set[str] = set()
+    seen_uids: set[str] = set()
     for raw_ics, privacy in items:
         try:
             cal = Calendar.from_ical(raw_ics)
@@ -123,15 +125,28 @@ def _merge_share_ics(
                 merged.add_component(tz_comp)
 
         for ev in cal.walk("VEVENT"):
+            raw_uid = str(ev.get("UID", "")).strip()
+            rec_id = str(ev.get("RECURRENCE-ID", "")).strip()
+            dedupe_key = f"{raw_uid}|{rec_id}" if raw_uid else ""
+            if dedupe_key and dedupe_key in seen_uids:
+                continue
+            if dedupe_key:
+                seen_uids.add(dedupe_key)
+
             if privacy == "busy":
-                ev.pop("SUMMARY", None)
-                ev.add("summary", "Busy")
-                for prop in SENSITIVE_BUSY_PROPS:
-                    ev.pop(prop, None)
-                ev.pop("COLOR", None)
+                # Strict allowlist so private VALARM descriptions, X-* fields, GEO, etc. never leak
+                safe_ev = Event()
+                if raw_uid:
+                    safe_ev.add("uid", raw_uid)
+                safe_ev.add("summary", "Busy")
+                for prop in SAFE_BUSY_PROPS:
+                    if ev.get(prop) is not None:
+                        safe_ev.add(prop, ev.get(prop))
                 if feed_color:
-                    ev.add("color", feed_color.upper())
-            merged.add_component(ev)
+                    safe_ev.add("color", feed_color.upper())
+                merged.add_component(safe_ev)
+            else:
+                merged.add_component(ev)
 
     return merged.to_ical()
 

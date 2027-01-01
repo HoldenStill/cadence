@@ -918,6 +918,13 @@ export function IosApp() {
         <AnimatePresence>
           {drawer && (
             <InspectorDrawer
+              key={
+                drawer.kind === "task"
+                  ? `task-${drawer.task.id}`
+                  : drawer.kind === "event"
+                    ? `ev-${drawer.event.uid}-${drawer.event.start}`
+                    : `new-${drawer.start}`
+              }
               selection={drawer}
               calendars={calendars}
               projects={projects}

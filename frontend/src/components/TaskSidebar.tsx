@@ -84,6 +84,14 @@ export function TaskSidebar({
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
   const [dragOverSubtaskTargetId, setDragOverSubtaskTargetId] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const suppressClickRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     const el = listRef.current;
@@ -180,7 +188,7 @@ export function TaskSidebar({
           </button>
         </div>
       )}
-      <div className="sidebar-section">
+      <div className="sidebar-section sidebar-section-calendars">
         <div className="sidebar-header">
           <span>Calendars</span>
           <div style={{ display: "inline-flex", gap: 2 }}>
@@ -358,9 +366,22 @@ export function TaskSidebar({
                 data-task-id={String(task.id)}
                 data-task-title={task.title}
                 data-task-estimate={String(task.estimate_minutes || 60)}
-                onClick={() => onSelectTask(task)}
+                onClick={() => {
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  onSelectTask(task);
+                }}
                 onPointerDown={(downEvent) => {
-                  if (downEvent.button !== 0 || (!onTaskDragChange && !onSetTaskParent)) return;
+                  if (
+                    downEvent.button !== 0 ||
+                    downEvent.pointerType === "touch" ||
+                    (!onTaskDragChange && !onSetTaskParent)
+                  ) {
+                    return;
+                  }
+                  activeDragCleanupRef.current?.();
                   const startX = downEvent.clientX;
                   const startY = downEvent.clientY;
                   let started = false;
@@ -399,11 +420,21 @@ export function TaskSidebar({
                       }
                     }
                   };
-                  const onUp = (upEvent: PointerEvent) => {
+                  const cleanup = () => {
                     window.removeEventListener("pointermove", onMove);
                     window.removeEventListener("pointerup", onUp);
                     window.removeEventListener("pointercancel", onUp);
+                    if (activeDragCleanupRef.current === cleanup) {
+                      activeDragCleanupRef.current = null;
+                    }
+                  };
+                  const onUp = (upEvent: PointerEvent) => {
+                    cleanup();
                     if (started) {
+                      suppressClickRef.current = true;
+                      window.setTimeout(() => {
+                        suppressClickRef.current = false;
+                      }, 0);
                       const dropTargetId = currentTargetId;
                       currentTargetId = null;
                       setDragOverSubtaskTargetId(null);
@@ -425,6 +456,7 @@ export function TaskSidebar({
                       }
                     }
                   };
+                  activeDragCleanupRef.current = cleanup;
                   window.addEventListener("pointermove", onMove);
                   window.addEventListener("pointerup", onUp);
                   window.addEventListener("pointercancel", onUp);

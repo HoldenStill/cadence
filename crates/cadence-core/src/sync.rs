@@ -44,12 +44,34 @@ struct CadenceBundle {
 }
 
 /// Replace any temporary IDs appearing in a URL path segment or query string.
+/// Keys are processed longest-first on segment boundaries so `-1` never corrupts `-10`.
 pub fn resolve_path_temp_ids(path: &str, temp_map: &HashMap<String, String>) -> String {
+    let mut keys: Vec<&String> = temp_map.keys().collect();
+    keys.sort_by(|a, b| b.len().cmp(&a.len()));
+    let is_delim = |c: char| matches!(c, '/' | '?' | '&' | '=');
     let mut out = path.to_string();
-    for (temp_id, real_id) in temp_map {
-        if out.contains(temp_id) {
-            out = out.replace(temp_id, real_id);
+    for temp_id in keys {
+        if temp_id.is_empty() || !out.contains(temp_id.as_str()) {
+            continue;
         }
+        let real_id = &temp_map[temp_id];
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut idx = 0;
+        while let Some(rel) = out[idx..].find(temp_id.as_str()) {
+            let abs = idx + rel;
+            let end = abs + temp_id.len();
+            let before_ok = abs == 0 || out[..abs].chars().next_back().is_some_and(is_delim);
+            let after_ok = end == out.len() || out[end..].chars().next().is_some_and(is_delim);
+            rebuilt.push_str(&out[idx..abs]);
+            if before_ok && after_ok {
+                rebuilt.push_str(real_id);
+            } else {
+                rebuilt.push_str(temp_id);
+            }
+            idx = end;
+        }
+        rebuilt.push_str(&out[idx..]);
+        out = rebuilt;
     }
     out
 }
@@ -105,6 +127,7 @@ pub struct ReplayOutcome {
 pub async fn replay_outbox(profile: &ServerProfile, db: &ProfileDb) -> ReplayOutcome {
     let mut synced_count = 0usize;
     let mut failed_count = 0usize;
+    let mut temp_map = db.get_temp_id_map().unwrap_or_default();
 
     loop {
         let next_item = match db.next_pending_outbox() {
@@ -112,7 +135,6 @@ pub async fn replay_outbox(profile: &ServerProfile, db: &ProfileDb) -> ReplayOut
             _ => break,
         };
 
-        let temp_map = db.get_temp_id_map().unwrap_or_default();
         let resolved_path = resolve_path_temp_ids(&next_item.path, &temp_map);
         let resolved_body = next_item
             .body
@@ -181,6 +203,7 @@ pub async fn replay_outbox(profile: &ServerProfile, db: &ProfileDb) -> ReplayOut
 
                 if let Some(real_id) = real_id_opt {
                     let _ = db.record_temp_id(temp_id, &real_id, entity_type);
+                    temp_map.insert(temp_id.to_string(), real_id.clone());
                     if entity_type == "task" {
                         if let (Ok(tid), Ok(rid)) = (temp_id.parse::<i64>(), real_id.parse::<i64>())
                         {

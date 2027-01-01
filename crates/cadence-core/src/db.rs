@@ -177,23 +177,27 @@ impl ProfileDb {
 
     // --- Tasks cache ---
     pub fn replace_tasks_from_server(&self, tasks: &[Value]) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let now = Self::now_iso();
-        conn.execute("DELETE FROM cached_tasks WHERE is_temp = 0", [])
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM cached_tasks WHERE is_temp = 0", [])
             .map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "INSERT INTO cached_tasks (id, data_json, is_temp, updated_at) VALUES (?1, ?2, 0, ?3)
-                 ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, is_temp = 0, updated_at = excluded.updated_at",
-            )
-            .map_err(|e| e.to_string())?;
-        for task in tasks {
-            if let Some(id) = task.get("id").and_then(|v| v.as_i64()) {
-                let json = serde_json::to_string(task).map_err(|e| e.to_string())?;
-                stmt.execute(params![id, json, now])
-                    .map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO cached_tasks (id, data_json, is_temp, updated_at) VALUES (?1, ?2, 0, ?3)
+                     ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, is_temp = 0, updated_at = excluded.updated_at",
+                )
+                .map_err(|e| e.to_string())?;
+            for task in tasks {
+                if let Some(id) = task.get("id").and_then(|v| v.as_i64()) {
+                    let json = serde_json::to_string(task).map_err(|e| e.to_string())?;
+                    stmt.execute(params![id, json, now])
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -235,32 +239,36 @@ impl ProfileDb {
 
     // --- Events cache ---
     pub fn upsert_events_from_server(&self, events: &[Value]) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let now = Self::now_iso();
-        let mut stmt = conn
-            .prepare(
-                "INSERT INTO cached_events (uid, calendar_id, data_json, is_temp, updated_at)
-                 VALUES (?1, ?2, ?3, 0, ?4)
-                 ON CONFLICT(uid) DO UPDATE SET
-                    calendar_id = excluded.calendar_id,
-                    data_json = excluded.data_json,
-                    is_temp = 0,
-                    updated_at = excluded.updated_at",
-            )
-            .map_err(|e| e.to_string())?;
-        for ev in events {
-            let Some(uid) = ev.get("uid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let key = event_cache_key(uid, ev.get("occurrence_start").and_then(|v| v.as_str()));
-            let cal_id = ev
-                .get("calendar_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let json = serde_json::to_string(ev).map_err(|e| e.to_string())?;
-            stmt.execute(params![key, cal_id, json, now])
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO cached_events (uid, calendar_id, data_json, is_temp, updated_at)
+                     VALUES (?1, ?2, ?3, 0, ?4)
+                     ON CONFLICT(uid) DO UPDATE SET
+                        calendar_id = excluded.calendar_id,
+                        data_json = excluded.data_json,
+                        is_temp = 0,
+                        updated_at = excluded.updated_at",
+                )
                 .map_err(|e| e.to_string())?;
+            for ev in events {
+                let Some(uid) = ev.get("uid").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let key = event_cache_key(uid, ev.get("occurrence_start").and_then(|v| v.as_str()));
+                let cal_id = ev
+                    .get("calendar_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let json = serde_json::to_string(ev).map_err(|e| e.to_string())?;
+                stmt.execute(params![key, cal_id, json, now])
+                    .map_err(|e| e.to_string())?;
+            }
         }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -292,8 +300,8 @@ impl ProfileDb {
     pub fn delete_event_by_uid(&self, uid: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         conn.execute(
-            "DELETE FROM cached_events WHERE uid = ?1 OR uid LIKE ?2",
-            params![uid, format!("{uid}::%")],
+            "DELETE FROM cached_events WHERE uid = ?1 OR substr(uid, 1, length(?1) + 2) = ?1 || '::'",
+            params![uid],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -372,11 +380,32 @@ impl ProfileDb {
         if created == 0 {
             return Ok(false);
         }
-        conn.execute(
-            "DELETE FROM outbox WHERE entity_temp_id = ?1 OR path LIKE ?2",
-            params![temp_id, format!("%{temp_id}%")],
-        )
-        .map_err(|e| e.to_string())?;
+        // Match only exact path/query segment boundaries so "-1" never deletes "/api/tasks/-1001"
+        let mut to_delete: Vec<i64> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT seq, path, entity_temp_id FROM outbox")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                let (seq, path, ent) = row;
+                if ent.as_deref() == Some(temp_id) || path_has_segment(&path, temp_id) {
+                    to_delete.push(seq);
+                }
+            }
+        }
+        for seq in to_delete {
+            conn.execute("DELETE FROM outbox WHERE seq = ?1", params![seq])
+                .map_err(|e| e.to_string())?;
+        }
         Ok(true)
     }
 
@@ -584,7 +613,26 @@ impl ProfileDb {
     }
 }
 
-pub fn event_cache_key(uid: &str, occurrence_start: Option<&str>) -> String {
+pub fn path_has_segment(path: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let is_delim = |c: char| matches!(c, '/' | '?' | '&' | '=');
+    let mut start = 0;
+    while let Some(pos) = path[start..].find(needle) {
+        let abs = start + pos;
+        let end = abs + needle.len();
+        let before_ok = abs == 0 || path[..abs].chars().next_back().is_some_and(is_delim);
+        let after_ok = end == path.len() || path[end..].chars().next().is_some_and(is_delim);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + needle.len().max(1);
+    }
+    false
+}
+
+fn event_cache_key(uid: &str, occurrence_start: Option<&str>) -> String {
     match occurrence_start {
         Some(occ) if !occ.is_empty() => format!("{uid}::{occ}"),
         _ => uid.to_string(),

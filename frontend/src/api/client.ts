@@ -261,9 +261,21 @@ export const api = {
     } catch (err) {
       if (err instanceof ApiError && err.offline) {
         const cached = await desktop.cacheListEvents<CalendarEventItem>();
+        const rangeStartMs = Date.parse(start);
+        const rangeEndMs = Date.parse(end);
         return cached.filter((ev) => {
           if (calendarIds && calendarIds.length > 0 && !calendarIds.includes(ev.calendar_id)) {
             return false;
+          }
+          const evStartMs = Date.parse(ev.start);
+          const evEndMs = Date.parse(ev.end);
+          if (
+            !Number.isNaN(rangeStartMs) &&
+            !Number.isNaN(rangeEndMs) &&
+            !Number.isNaN(evStartMs) &&
+            !Number.isNaN(evEndMs)
+          ) {
+            return evEndMs >= rangeStartMs && evStartMs <= rangeEndMs;
           }
           return ev.end >= start && ev.start <= end;
         });

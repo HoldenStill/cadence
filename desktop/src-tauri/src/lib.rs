@@ -152,9 +152,9 @@ fn upsert_profile(
 
     let pid = id.unwrap_or_else(new_profile_id);
     let mut has_headers = false;
-    if let Some(hdrs) = custom_headers {
+    if let Some(ref hdrs) = custom_headers {
         has_headers = !hdrs.is_empty();
-        set_custom_headers(&pid, &hdrs)?;
+        set_custom_headers(&pid, hdrs)?;
     }
 
     let store_snapshot = {
@@ -164,7 +164,9 @@ fn upsert_profile(
             existing.kind = kind.clone();
             existing.url = normalized;
             existing.allow_self_signed_tls = allow_self_signed_tls;
-            existing.has_custom_headers = has_headers || existing.has_custom_headers;
+            if custom_headers.is_some() {
+                existing.has_custom_headers = has_headers;
+            }
         } else {
             store.profiles.push(ServerProfile {
                 id: pid.clone(),

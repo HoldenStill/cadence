@@ -40,6 +40,7 @@ export function useUndoHistory(
       futureRef.current.push(entry);
       onNotify(`Undid: ${entry.label}`);
     } catch (err) {
+      pastRef.current.push(entry);
       onNotify(err instanceof Error ? err.message : "Undo failed");
     } finally {
       busyRef.current = false;
@@ -58,6 +59,7 @@ export function useUndoHistory(
         futureRef.current.push(entry);
         onNotify(`Undid: ${entry.label}`);
       } catch (err) {
+        pastRef.current.splice(idx, 0, entry);
         onNotify(err instanceof Error ? err.message : "Undo failed");
       } finally {
         busyRef.current = false;
@@ -76,6 +78,7 @@ export function useUndoHistory(
       pastRef.current.push(entry);
       onNotify(`Redid: ${entry.label}`);
     } catch (err) {
+      futureRef.current.push(entry);
       onNotify(err instanceof Error ? err.message : "Redo failed");
     } finally {
       busyRef.current = false;

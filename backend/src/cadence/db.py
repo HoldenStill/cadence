@@ -541,8 +541,11 @@ class OverlayDB:
             orphan_link_ids = [
                 r["id"] for r in link_rows if r["radicale_event_uid"] not in valid_event_uids
             ]
-            for lid in orphan_link_ids:
-                conn.execute("DELETE FROM task_event_links WHERE id = ?", (lid,))
+            if orphan_link_ids:
+                conn.executemany(
+                    "DELETE FROM task_event_links WHERE id = ?",
+                    [(lid,) for lid in orphan_link_ids],
+                )
 
             meta_rows = conn.execute("SELECT radicale_event_uid FROM event_metadata").fetchall()
             orphan_meta_uids = [
@@ -550,8 +553,11 @@ class OverlayDB:
                 for r in meta_rows
                 if r["radicale_event_uid"] not in valid_event_uids
             ]
-            for uid in orphan_meta_uids:
-                conn.execute("DELETE FROM event_metadata WHERE radicale_event_uid = ?", (uid,))
+            if orphan_meta_uids:
+                conn.executemany(
+                    "DELETE FROM event_metadata WHERE radicale_event_uid = ?",
+                    [(uid,) for uid in orphan_meta_uids],
+                )
 
             return {
                 "links_pruned": len(orphan_link_ids),
@@ -559,12 +565,26 @@ class OverlayDB:
             }
 
     def prune_orphaned_tasks(self, valid_task_ids: set[int]) -> int:
-        """Remove links referencing tasks no longer in Vikunja."""
+        """Remove links and task metadata referencing tasks no longer in Vikunja."""
         with self.connection() as conn:
             rows = conn.execute("SELECT id, vikunja_task_id FROM task_event_links").fetchall()
             orphan_ids = [r["id"] for r in rows if r["vikunja_task_id"] not in valid_task_ids]
-            for lid in orphan_ids:
-                conn.execute("DELETE FROM task_event_links WHERE id = ?", (lid,))
+            if orphan_ids:
+                conn.executemany(
+                    "DELETE FROM task_event_links WHERE id = ?",
+                    [(lid,) for lid in orphan_ids],
+                )
+            meta_rows = conn.execute("SELECT vikunja_task_id FROM task_metadata").fetchall()
+            orphan_meta = [
+                (r["vikunja_task_id"],)
+                for r in meta_rows
+                if r["vikunja_task_id"] not in valid_task_ids
+            ]
+            if orphan_meta:
+                conn.executemany(
+                    "DELETE FROM task_metadata WHERE vikunja_task_id = ?",
+                    orphan_meta,
+                )
             return len(orphan_ids)
 
     # ------------------------------------------------------------------

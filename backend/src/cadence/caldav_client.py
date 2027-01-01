@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from xml.sax.saxutils import escape as xml_escape
 
 import caldav
@@ -262,8 +262,10 @@ class CalDAVClient:
             raw = ev.data
             if isinstance(raw, bytes):
                 raw = raw.decode("utf-8")
+            # RFC 5545 unfolds continuation lines beginning with space or tab
+            unfolded = re.sub(r"\r?\n[ \t]", "", raw)
             uid = ""
-            for line in raw.splitlines():
+            for line in unfolded.splitlines():
                 if line.upper().startswith("UID:"):
                     uid = line.split(":", 1)[1].strip()
                     break
@@ -496,7 +498,7 @@ class CalDAVClient:
         self, calendar_id: str, uid: str, ics_text: str, *, invalidate_cache: bool = True
     ) -> None:
         cal_url = self._calendar_url_for_id(calendar_id)
-        safe_uid = uid.replace("/", "_")
+        safe_uid = quote(uid.replace("/", "_"), safe="")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
         resp = self._get_http_client().put(
             event_url,
@@ -512,7 +514,7 @@ class CalDAVClient:
         self, calendar_id: str, uid: str, *, invalidate_cache: bool = True
     ) -> None:
         cal_url = self._calendar_url_for_id(calendar_id)
-        safe_uid = uid.replace("/", "_")
+        safe_uid = quote(uid.replace("/", "_"), safe="")
         event_url = urljoin(cal_url, f"{safe_uid}.ics")
         resp = self._get_http_client().delete(event_url)
         if resp.status_code not in (200, 204, 404):
@@ -634,6 +636,10 @@ class CalDAVClient:
         reminder_minutes: list[int] | None = None,
     ) -> dict[str, Any]:
         found_cal_id, raw_ics = await self.find_event_raw(uid, calendar_id)
+        if self.is_subscription_calendar(found_cal_id) or (
+            target_calendar_id and self.is_subscription_calendar(target_calendar_id)
+        ):
+            raise PermissionError("Subscribed calendars are read-only")
         tz = timezone or self.default_tz
         occ_val = parse_dt(occurrence_start, tz) if occurrence_start else None
         start_val = parse_dt(start_datetime, tz, all_day=bool(all_day)) if start_datetime else None
@@ -657,21 +663,21 @@ class CalDAVClient:
         dest_cal_id = target_calendar_id or found_cal_id
         moving = bool(target_calendar_id and target_calendar_id != found_cal_id and scope == "all")
 
+        result_uid = uid
+        result_cal_id = dest_cal_id if moving else found_cal_id
+        # Always write the new resource BEFORE deleting the old one to prevent data loss
+        if new_uid and new_ics:
+            await asyncio.to_thread(self._put_ics_sync, dest_cal_id, new_uid, new_ics)
+            result_uid = new_uid
+            result_cal_id = dest_cal_id
+
         if updated_ics == "":
-            # Split at the very first occurrence: replace master with new series
             await asyncio.to_thread(self._delete_ics_sync, found_cal_id, uid)
         elif moving:
             await asyncio.to_thread(self._put_ics_sync, dest_cal_id, uid, updated_ics)
             await asyncio.to_thread(self._delete_ics_sync, found_cal_id, uid)
         else:
             await asyncio.to_thread(self._put_ics_sync, found_cal_id, uid, updated_ics)
-
-        result_uid = uid
-        result_cal_id = dest_cal_id if moving else found_cal_id
-        if new_uid and new_ics:
-            await asyncio.to_thread(self._put_ics_sync, dest_cal_id, new_uid, new_ics)
-            result_uid = new_uid
-            result_cal_id = dest_cal_id
 
         return {
             "uid": result_uid,
@@ -687,9 +693,13 @@ class CalDAVClient:
         calendar_id: str | None = None,
         scope: str = "all",
         occurrence_start: str | None = None,
+        timezone: str | None = None,
     ) -> dict[str, Any]:
         found_cal_id, raw_ics = await self.find_event_raw(uid, calendar_id)
-        occ_val = parse_dt(occurrence_start, self.default_tz) if occurrence_start else None
+        if self.is_subscription_calendar(found_cal_id):
+            raise PermissionError("Subscribed calendars are read-only")
+        tz = timezone or self.default_tz
+        occ_val = parse_dt(occurrence_start, tz) if occurrence_start else None
         updated_ics = delete_ics_event(raw_ics, scope=scope, occurrence_start=occ_val)
         if updated_ics is None:
             await asyncio.to_thread(self._delete_ics_sync, found_cal_id, uid)

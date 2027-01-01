@@ -14,12 +14,15 @@ pub fn check_and_fire_reminders(app: &AppHandle, db: &ProfileDb, settings: &Desk
     };
 
     for reminder in collect_due_reminders(db, &cfg) {
-        let _ = app
+        if app
             .notification()
             .builder()
             .title(&reminder.title)
             .body(&reminder.body)
-            .show();
-        db.mark_notified(&reminder.key);
+            .show()
+            .is_ok()
+        {
+            db.mark_notified(&reminder.key);
+        }
     }
 }

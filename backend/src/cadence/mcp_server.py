@@ -20,6 +20,20 @@ from cadence.sync_service import SyncService
 from cadence.vikunja_client import VikunjaClient
 
 
+def _task_local_date(due_date: str | None, tz_name: str) -> str | None:
+    if not due_date:
+        return None
+    raw = due_date.strip()
+    if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+        return raw
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        tz = ZoneInfo(tz_name)
+        return (dt.astimezone(tz) if dt.tzinfo else dt.replace(tzinfo=tz)).date().isoformat()
+    except ValueError:
+        return raw[:10]
+
+
 def _guard_writable_calendar(caldav: CalDAVClient, *calendar_ids: str | None) -> None:
     for cid in calendar_ids:
         if cid and caldav.is_subscription_calendar(cid):
@@ -145,11 +159,11 @@ def build_mcp_server(
             calendar_ids=visible_cal_ids or None,
         )
         tasks = await sync.list_enriched_tasks(include_done=False)
-        due_today = [t for t in tasks if (t.get("due_date") or "")[:10] == day_iso]
+        due_today = [t for t in tasks if _task_local_date(t.get("due_date"), tz_name) == day_iso]
         overdue = [
             t
             for t in tasks
-            if t.get("due_date") and (t.get("due_date") or "")[:10] < day_iso
+            if (d := _task_local_date(t.get("due_date"), tz_name)) is not None and d < day_iso
         ]
         return {
             "date": day_iso,
@@ -185,6 +199,7 @@ def build_mcp_server(
         color_hex: str | None = None,
     ) -> dict[str, Any]:
         """Rename a Radicale calendar or change its color_hex."""
+        _guard_writable_calendar(caldav, calendar_id)
         return await caldav.update_calendar(
             calendar_id=calendar_id,
             name=name,
@@ -194,6 +209,7 @@ def build_mcp_server(
     @mcp.tool()
     async def delete_calendar(calendar_id: str) -> dict[str, Any]:
         """Delete a Radicale calendar and clean up overlay links and share-feed entries."""
+        _guard_writable_calendar(caldav, calendar_id)
         return await sync.delete_calendar_with_cleanup(calendar_id)
 
     # ------------------------------------------------------------------
@@ -546,9 +562,6 @@ def build_mcp_server(
         reminders: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Update fields on an existing task (color, bucket_id, estimate, reminders, etc.)."""
-        if estimate_minutes is not None:
-            db.upsert_task_metadata(task_id, estimate_minutes=estimate_minutes or None)
-
         has_task_fields = any(
             x is not None
             for x in (
@@ -585,6 +598,9 @@ def build_mcp_server(
             if not fetched:
                 raise FileNotFoundError(f"Task {task_id} not found")
             updated = fetched
+
+        if estimate_minutes is not None:
+            db.upsert_task_metadata(task_id, estimate_minutes=estimate_minutes or None)
 
         if bucket_id is not None:
             view = await vikunja.get_kanban_view(updated["project_id"])
@@ -625,7 +641,12 @@ def build_mcp_server(
             if old_parent_id is not None:
                 await vikunja.detach_subtask(old_parent_id, task_id)
             if parent_task_id is not None:
-                await vikunja.attach_subtask(parent_task_id, task_id)
+                try:
+                    await vikunja.attach_subtask(parent_task_id, task_id)
+                except Exception:
+                    if old_parent_id is not None:
+                        await vikunja.attach_subtask(old_parent_id, task_id)
+                    raise
 
         enriched = await sync.list_enriched_tasks(include_done=True)
         for t in enriched:
@@ -648,8 +669,8 @@ def build_mcp_server(
         candidates = [
             t
             for t in tasks
-            if t.get("due_date")
-            and (t.get("due_date") or "")[:10] < today_iso
+            if (d := _task_local_date(t.get("due_date"), tz_name)) is not None
+            and d < today_iso
             and (id_filter is None or int(t["id"]) in id_filter)
         ]
         updated = []

@@ -286,7 +286,9 @@ def expand_calendar_events(
                     "occurrence_start": occ_start,
                     "is_exception": rec_id_prop is not None,
                     "ics_color": color_hex,
-                    "reminder_minutes": _extract_valarm_minutes(comp, master),
+                    "reminder_minutes": _extract_valarm_minutes(
+                        comp, None if rec_id_prop is not None else master
+                    ),
                 }
             )
     results.sort(key=lambda item: item["start"])
@@ -447,7 +449,15 @@ def update_ics_event(
 
         master_start = master.get("DTSTART").dt
         master_end = master.get("DTEND").dt if master.get("DTEND") is not None else None
-        duration = (master_end - master_start) if master_end is not None else timedelta(hours=1)
+        master_dur = master.get("DURATION").dt if master.get("DURATION") is not None else None
+        if master_end is not None:
+            duration = master_end - master_start
+        elif master_dur is not None:
+            duration = master_dur
+        elif isinstance(master_start, datetime):
+            duration = timedelta(hours=1)
+        else:
+            duration = timedelta(days=1)
 
         if target_override is None:
             target_override = Event()
@@ -459,6 +469,9 @@ def update_ics_event(
                 target_override.add("location", str(master.get("LOCATION")))
             if master.get("COLOR") is not None:
                 target_override.add("color", str(master.get("COLOR")))
+            master_alarms = _extract_valarm_minutes(master)
+            if master_alarms:
+                _set_valarms(target_override, master_alarms)
             rec_id = occurrence_start
             if (
                 isinstance(master_start, datetime)
@@ -470,6 +483,10 @@ def update_ics_event(
             target_override.add("dtstart", start if start is not None else rec_id)
             target_override.add("dtend", end if end is not None else (rec_id + duration))
             cal.add_component(target_override)
+        elif start is not None and end is None and target_override.get("DTEND") is not None:
+            old_start = target_override.get("DTSTART").dt
+            old_end = target_override.get("DTEND").dt
+            end = start + (old_end - old_start)
 
         _apply_updates(
             target_override,
@@ -487,7 +504,15 @@ def update_ics_event(
     if scope == "following":
         master_start = master.get("DTSTART").dt
         master_end = master.get("DTEND").dt if master.get("DTEND") is not None else None
-        duration = (master_end - master_start) if master_end is not None else timedelta(hours=1)
+        master_dur = master.get("DURATION").dt if master.get("DURATION") is not None else None
+        if master_end is not None:
+            duration = master_end - master_start
+        elif master_dur is not None:
+            duration = master_dur
+        elif isinstance(master_start, datetime):
+            duration = timedelta(hours=1)
+        else:
+            duration = timedelta(days=1)
         master_tz = timezone or (
             getattr(master_start.tzinfo, "key", None)
             if isinstance(master_start, datetime) and master_start.tzinfo

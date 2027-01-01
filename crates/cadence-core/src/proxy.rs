@@ -153,9 +153,9 @@ pub async fn test_connection(
 fn extract_cadence_cookie(headers: &HeaderMap) -> Option<String> {
     for val in headers.get_all(SET_COOKIE).iter() {
         let Ok(s) = val.to_str() else { continue };
-        for part in s.split(';') {
-            let kv = part.trim();
-            if let Some(rest) = kv.strip_prefix("cadence_session=") {
+        // RFC 6265: only the first ';'-delimited segment is the cookie name=value pair
+        if let Some(first) = s.split(';').next() {
+            if let Some(rest) = first.trim().strip_prefix("cadence_session=") {
                 return Some(rest.to_string());
             }
         }

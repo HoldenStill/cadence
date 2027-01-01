@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
+import os
 import re
+import socket
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from icalendar import Calendar
@@ -150,45 +153,86 @@ def _parse_iso_utc(raw: str | None) -> datetime | None:
         return None
 
 
+def _validate_feed_host(url: str) -> None:
+    """Block SSRF against loopback, link-local, metadata, and private IPs unless opted in."""
+    if os.environ.get("CADENCE_ALLOW_PRIVATE_ICS_URLS", "").lower() in ("1", "true", "yes"):
+        return
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if not host:
+        raise ValueError("Feed URL must include a valid hostname")
+    if host.lower() in ("localhost", "radicale", "vikunja", "cadence-app"):
+        raise ValueError(f"Blocked internal feed host '{host}'")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve feed host '{host}': {exc}") from exc
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+            or ip.is_private
+        ):
+            raise ValueError(f"Blocked non-public feed address '{ip_str}' for host '{host}'")
+
+
 async def fetch_ics_url(
     url: str,
     *,
     etag: str | None = None,
     last_modified: str | None = None,
 ) -> tuple[int, bytes, str | None, str | None]:
-    """Fetch an external .ics URL with conditional headers and a 10 MB size limit."""
+    """Fetch an external .ics URL with SSRF checks, conditional headers, and a 10 MB cap."""
     headers = {"User-Agent": "Cadence/0.1 (ExternalICS)"}
     if etag:
         headers["If-None-Match"] = etag
     if last_modified:
         headers["If-Modified-Since"] = last_modified
 
+    current_url = url
     async with httpx.AsyncClient(
         timeout=FETCH_TIMEOUT_SECONDS,
-        follow_redirects=True,
+        follow_redirects=False,
     ) as client:
-        async with client.stream("GET", url, headers=headers) as resp:
-            if resp.status_code == 304:
+        for _ in range(6):
+            _validate_feed_host(current_url)
+            async with client.stream("GET", current_url, headers=headers) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise ValueError("Redirect response missing Location header")
+                    current_url = normalize_feed_url(urljoin(current_url, location))
+                    continue
+                if resp.status_code == 304:
+                    return (
+                        304,
+                        b"",
+                        resp.headers.get("etag") or etag,
+                        resp.headers.get("last-modified") or last_modified,
+                    )
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_ICS_BYTES:
+                        raise ValueError(f"Feed exceeds {MAX_ICS_BYTES // (1024 * 1024)} MB limit")
+                    chunks.append(chunk)
                 return (
-                    304,
-                    b"",
-                    resp.headers.get("etag") or etag,
-                    resp.headers.get("last-modified") or last_modified,
+                    resp.status_code,
+                    b"".join(chunks),
+                    resp.headers.get("etag"),
+                    resp.headers.get("last-modified"),
                 )
-            resp.raise_for_status()
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in resp.aiter_bytes():
-                total += len(chunk)
-                if total > MAX_ICS_BYTES:
-                    raise ValueError(f"Feed exceeds {MAX_ICS_BYTES // (1024 * 1024)} MB limit")
-                chunks.append(chunk)
-            return (
-                resp.status_code,
-                b"".join(chunks),
-                resp.headers.get("etag"),
-                resp.headers.get("last-modified"),
-            )
+        raise ValueError("Too many redirects while fetching external calendar feed")
 
 
 async def import_ics_into_calendar(
@@ -291,14 +335,21 @@ class ExternalCalendarService:
             color_hex=color_hex,
             slug=radicale_id,
         )
-        sub = self.db.create_external_calendar(
-            radicale_calendar_id=radicale_id,
-            name=name,
-            url=normalized,
-            color_hex=color_hex.upper(),
-            refresh_minutes=refresh_minutes,
-            enabled=enabled,
-        )
+        try:
+            sub = self.db.create_external_calendar(
+                radicale_calendar_id=radicale_id,
+                name=name,
+                url=normalized,
+                color_hex=color_hex.upper(),
+                refresh_minutes=refresh_minutes,
+                enabled=enabled,
+            )
+        except Exception:
+            try:
+                await self.caldav.delete_calendar(radicale_id)
+            except Exception:
+                pass
+            raise
         if enabled:
             result = await self.sync_subscription(sub["id"], force=True)
             return result
@@ -437,22 +488,42 @@ class ExternalCalendarService:
             changed = 0
             removed = 0
 
-            for uid, ics_text in items:
-                safe_uid = sanitize_uid_for_storage(uid)
-                digest = _content_hash(ics_text)
-                next_hashes[safe_uid] = digest
-                old_digest = prev_hashes.get(safe_uid)
-                if old_digest == digest:
-                    continue
-                await self.caldav.put_raw_ics(rad_id, safe_uid, ics_text, invalidate_cache=False)
-                if old_digest is None:
-                    added += 1
-                else:
-                    changed += 1
+            try:
+                for uid, ics_text in items:
+                    safe_uid = sanitize_uid_for_storage(uid)
+                    digest = _content_hash(ics_text)
+                    next_hashes[safe_uid] = digest
+                    old_digest = prev_hashes.get(safe_uid)
+                    if old_digest == digest:
+                        continue
+                    await self.caldav.put_raw_ics(
+                        rad_id, safe_uid, ics_text, invalidate_cache=False
+                    )
+                    if old_digest is None:
+                        added += 1
+                    else:
+                        changed += 1
 
-            for stale_uid in set(prev_hashes.keys()) - set(next_hashes.keys()):
-                await self.caldav.delete_raw_ics(rad_id, stale_uid, invalidate_cache=False)
-                removed += 1
+                for stale_uid in set(prev_hashes.keys()) - set(next_hashes.keys()):
+                    await self.caldav.delete_raw_ics(rad_id, stale_uid, invalidate_cache=False)
+                    removed += 1
+            except Exception as exc:
+                if added or changed or removed:
+                    await self.caldav.invalidate_calendar_cache(rad_id)
+                err_msg = str(exc)[:400]
+                updated = self.db.update_external_calendar(
+                    sub_id,
+                    last_error=err_msg,
+                    last_synced_at=now_iso,
+                )
+                return {
+                    "subscription": updated,
+                    "status": "error",
+                    "added": added,
+                    "updated": changed,
+                    "removed": removed,
+                    "error": err_msg,
+                }
 
             if added or changed or removed:
                 await self.caldav.invalidate_calendar_cache(rad_id)

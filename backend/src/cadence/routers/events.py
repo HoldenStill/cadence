@@ -133,6 +133,8 @@ async def update_event(
         raise HTTPException(status_code=403, detail="Subscribed calendars are read-only")
     try:
         return await sync.update_event_with_metadata(uid=event_uid, **payload.model_dump())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -168,6 +170,8 @@ async def delete_event(
             occurrence_start=occurrence_start,
             delete_linked_tasks=delete_linked_tasks,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

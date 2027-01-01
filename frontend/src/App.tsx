@@ -790,19 +790,20 @@ export function App() {
       newParentId !== null ? allTasks.find((t) => t.id === newParentId) : undefined;
 
     const applyParent = (targetParentId: number | null) => {
+      const next = reparentTaskList(allTasks, task.id, targetParentId);
       setAllTasks((cur) => {
-        const next = reparentTaskList(cur, task.id, targetParentId);
-        saveSnapshot({ tasks: next });
-        const updatedTask = next.find((t) => t.id === task.id);
-        if (updatedTask) {
-          setDrawer((curDrawer) =>
-            curDrawer?.kind === "task" && curDrawer.task.id === task.id
-              ? { kind: "task", task: updatedTask }
-              : curDrawer,
-          );
-        }
-        return next;
+        const updated = reparentTaskList(cur, task.id, targetParentId);
+        saveSnapshot({ tasks: updated });
+        return updated;
       });
+      const updatedTask = next.find((t) => t.id === task.id);
+      if (updatedTask) {
+        setDrawer((curDrawer) =>
+          curDrawer?.kind === "task" && curDrawer.task.id === task.id
+            ? { kind: "task", task: updatedTask }
+            : curDrawer,
+        );
+      }
     };
 
     applyParent(newParentId);
@@ -1047,6 +1048,7 @@ export function App() {
           description: ev.description,
           location: ev.location,
           timezone: ev.timezone || settings.timezone,
+          reminder_minutes: ev.reminder_minutes,
         });
         recreatedUid = created.uid;
         await refreshEvents();
@@ -1120,8 +1122,11 @@ export function App() {
           hex_color: task.hex_color,
           priority: task.priority,
           is_favorite: task.is_favorite,
+          repeat_after: task.repeat_after,
+          repeat_mode: task.repeat_mode,
           estimate_minutes: task.estimate_minutes,
           label_ids: task.label_items.map((l) => l.id),
+          reminders: task.reminders,
         });
         activeId = recreated.id;
         setAllTasks((cur) => {

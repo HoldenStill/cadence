@@ -168,9 +168,8 @@ async def update_task(
     db: OverlayDB = Depends(get_db),
 ):
     data = payload.model_dump(exclude_unset=True)
-    if "estimate_minutes" in data:
-        est = data.pop("estimate_minutes")
-        db.upsert_task_metadata(task_id, estimate_minutes=est or None)
+    has_est = "estimate_minutes" in data
+    est = data.pop("estimate_minutes", None)
 
     bucket_id = data.pop("bucket_id", None)
     if data:
@@ -179,6 +178,9 @@ async def update_task(
         updated = await vikunja.get_task(task_id)
         if not updated:
             raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if has_est:
+        db.upsert_task_metadata(task_id, estimate_minutes=est or None)
 
     if bucket_id is not None:
         view = await vikunja.get_kanban_view(updated["project_id"])
@@ -287,7 +289,13 @@ async def set_task_parent(
         if old_parent_id is not None:
             await vikunja.detach_subtask(old_parent_id, task_id)
         if new_parent_id is not None:
-            await vikunja.attach_subtask(new_parent_id, task_id)
+            try:
+                await vikunja.attach_subtask(new_parent_id, task_id)
+            except Exception:
+                # Roll back old parent so the task isn't silently orphaned
+                if old_parent_id is not None:
+                    await vikunja.attach_subtask(old_parent_id, task_id)
+                raise
 
     enriched = await sync.list_enriched_tasks(include_done=True)
     for t in enriched:

@@ -193,8 +193,19 @@ function EventInspector({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (isReadOnlyEvent || !title.trim()) return;
-    const startIso = allDay ? start.slice(0, 10) : new Date(start).toISOString();
-    const endIso = allDay ? end.slice(0, 10) : new Date(end).toISOString();
+    let startIso: string;
+    let endIso: string;
+    if (allDay) {
+      startIso = start.slice(0, 10);
+      endIso = end.slice(0, 10);
+      if (!startIso || !endIso) return;
+    } else {
+      const sd = new Date(start);
+      const ed = new Date(end);
+      if (Number.isNaN(sd.getTime()) || Number.isNaN(ed.getTime())) return;
+      startIso = sd.toISOString();
+      endIso = ed.toISOString();
+    }
 
     if (existing) {
       await onSave(existing, {
@@ -287,7 +298,18 @@ function EventInspector({
           )}
 
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-            <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={allDay}
+              onChange={(e) => {
+                const nextAllDay = e.target.checked;
+                setAllDay(nextAllDay);
+                if (!nextAllDay) {
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(start)) setStart(`${start}T09:00`);
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(end)) setEnd(`${end}T10:00`);
+                }
+              }}
+            />
             <span>All-day event</span>
           </label>
 
@@ -603,39 +625,61 @@ function TaskInspector({
     });
   }
 
+  const [subtaskError, setSubtaskError] = useState<string | null>(null);
+
   async function handleToggleLabel(labelId: number) {
+    setSubtaskError(null);
     const has = attachedLabelIds.includes(labelId);
-    if (has) {
-      await api.detachLabel(task.id, labelId);
-      setAttachedLabelIds((prev) => prev.filter((id) => id !== labelId));
-    } else {
-      await api.attachLabel(task.id, labelId);
-      setAttachedLabelIds((prev) => [...prev, labelId]);
+    try {
+      if (has) {
+        await api.detachLabel(task.id, labelId);
+        setAttachedLabelIds((prev) => prev.filter((id) => id !== labelId));
+      } else {
+        await api.attachLabel(task.id, labelId);
+        setAttachedLabelIds((prev) => [...prev, labelId]);
+      }
+      await onRefreshTasks();
+    } catch (err) {
+      setSubtaskError(err instanceof Error ? err.message : "Failed to update label");
     }
-    await onRefreshTasks();
   }
 
   async function handleAddSubtask() {
     const text = newSubtask.trim();
     if (!text) return;
-    setNewSubtask("");
-    const created = await api.createSubtask(task.id, text);
-    setSubtasks((prev) => [...prev, created]);
-    await onRefreshTasks();
+    setSubtaskError(null);
+    try {
+      const created = await api.createSubtask(task.id, text);
+      setNewSubtask("");
+      setSubtasks((prev) => [...prev, created]);
+      await onRefreshTasks();
+    } catch (err) {
+      setSubtaskError(err instanceof Error ? err.message : "Failed to add subtask");
+    }
   }
 
   async function handleToggleSubtask(stId: number, currentDone: boolean) {
-    await api.completeTask(stId, !currentDone);
-    setSubtasks((prev) =>
-      prev.map((s) => (s.id === stId ? { ...s, done: !currentDone } : s)),
-    );
-    await onRefreshTasks();
+    setSubtaskError(null);
+    try {
+      await api.completeTask(stId, !currentDone);
+      setSubtasks((prev) =>
+        prev.map((s) => (s.id === stId ? { ...s, done: !currentDone } : s)),
+      );
+      await onRefreshTasks();
+    } catch (err) {
+      setSubtaskError(err instanceof Error ? err.message : "Failed to update subtask");
+    }
   }
 
   async function handleDeleteSubtask(stId: number) {
-    await api.deleteTask(stId, false);
-    setSubtasks((prev) => prev.filter((s) => s.id !== stId));
-    await onRefreshTasks();
+    setSubtaskError(null);
+    try {
+      await api.deleteTask(stId, false);
+      setSubtasks((prev) => prev.filter((s) => s.id !== stId));
+      await onRefreshTasks();
+    } catch (err) {
+      setSubtaskError(err instanceof Error ? err.message : "Failed to delete subtask");
+    }
   }
 
   return (
@@ -907,6 +951,9 @@ function TaskInspector({
             <span className="field-label">
               Subtasks ({subtasks.filter((s) => s.done).length}/{subtasks.length})
             </span>
+            {subtaskError && (
+              <div style={{ fontSize: 12, color: "var(--danger)" }}>{subtaskError}</div>
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               {subtasks.map((st) => (
                 <div key={st.id} className="subtask-row">

@@ -60,7 +60,12 @@ export function formatTimeLabel(iso: string, clockFormat: "12h" | "24h"): string
 }
 
 export function toLocalDateTimeInput(iso: string): string {
-  const d = new Date(iso);
+  const raw = iso.trim();
+  // Avoid UTC-midnight parsing shifting date-only YYYY-MM-DD strings back 1 day west of UTC
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return `${raw}T09:00`;
+  }
+  const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;

@@ -179,13 +179,38 @@ class VikunjaClient:
     # Projects
     # ------------------------------------------------------------------
     async def list_projects(self, include_archived: bool = False) -> list[dict[str, Any]]:
-        resp = await self._get_client().get(f"{self.base_url}/projects")
-        resp.raise_for_status()
-        items = resp.json() or []
+        items = await self._get_paginated(f"{self.base_url}/projects")
         mapped = [_map_project(p) for p in items if int(p.get("id", 0)) > 0]
         if not include_archived:
             mapped = [p for p in mapped if not p["is_archived"]]
         return mapped
+
+    async def _get_paginated(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        per_page: int = 200,
+    ) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        base_params = dict(params or {})
+        base_params["per_page"] = per_page
+        page = 1
+        while page <= 100:
+            req_params = {**base_params, "page": page}
+            resp = await self._get_client().get(url, params=req_params)
+            resp.raise_for_status()
+            batch = resp.json() or []
+            if not isinstance(batch, list) or not batch:
+                break
+            results.extend(batch)
+            total_pages_hdr = resp.headers.get("x-pagination-total-pages")
+            if total_pages_hdr and total_pages_hdr.isdigit():
+                if page >= int(total_pages_hdr):
+                    break
+            elif len(batch) < per_page:
+                break
+            page += 1
+        return results
 
     async def get_project(self, project_id: int) -> dict[str, Any] | None:
         resp = await self._get_client().get(f"{self.base_url}/projects/{project_id}")
@@ -345,9 +370,7 @@ class VikunjaClient:
     # Labels
     # ------------------------------------------------------------------
     async def list_labels(self) -> list[dict[str, Any]]:
-        resp = await self._get_client().get(f"{self.base_url}/labels")
-        resp.raise_for_status()
-        items = resp.json() or []
+        items = await self._get_paginated(f"{self.base_url}/labels")
         return [_map_label(lbl) for lbl in items if isinstance(lbl, dict) and lbl.get("id")]
 
     async def create_label(self, title: str, hex_color: str = "#5B8DEF") -> dict[str, Any]:
@@ -415,9 +438,7 @@ class VikunjaClient:
         if filters:
             params["filter"] = " && ".join(filters)
 
-        resp = await self._get_client().get(f"{self.base_url}/tasks", params=params)
-        resp.raise_for_status()
-        items = resp.json() or []
+        items = await self._get_paginated(f"{self.base_url}/tasks", params=params)
         return [_map_task(t) for t in items]
 
     async def get_task(self, task_id: int) -> dict[str, Any] | None:
@@ -471,8 +492,9 @@ class VikunjaClient:
             for lid in label_ids:
                 await self.attach_label(created["id"], lid)
         if labels:
+            existing_labels = await self.list_labels()
             for lbl in labels:
-                await self._attach_label_by_name(created["id"], lbl)
+                await self._attach_label_by_name(created["id"], lbl, existing_labels)
         if labels or label_ids:
             refetched = await self.get_task(created["id"])
             if refetched:
@@ -518,11 +540,17 @@ class VikunjaClient:
         resp.raise_for_status()
         return True
 
-    async def _attach_label_by_name(self, task_id: int, label_name: str) -> None:
+    async def _attach_label_by_name(
+        self,
+        task_id: int,
+        label_name: str,
+        existing: list[dict[str, Any]] | None = None,
+    ) -> None:
         name = label_name.strip()
         if not name:
             return
-        existing = await self.list_labels()
+        if existing is None:
+            existing = await self.list_labels()
         label_id = None
         for lbl in existing:
             if lbl["title"].lower() == name.lower():
@@ -530,6 +558,7 @@ class VikunjaClient:
                 break
         if label_id is None:
             created = await self.create_label(name)
+            existing.append(created)
             label_id = created["id"]
         await self.attach_label(task_id, label_id)
 
@@ -573,8 +602,6 @@ class VikunjaClient:
             payload["repeat_after"] = repeat_after
         if repeat_mode is not None:
             payload["repeat_mode"] = repeat_mode
-        if reminders is not None:
-            payload["reminders"] = _format_reminders_for_vikunja(reminders)
         if bucket_id is not None:
             payload["bucket_id"] = bucket_id
         if reminders is not None:

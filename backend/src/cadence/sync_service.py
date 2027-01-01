@@ -8,6 +8,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from cadence.caldav_client import CalDAVClient
 from cadence.db import OverlayDB
 from cadence.recurrence import expand_calendar_events, parse_dt
@@ -141,9 +143,13 @@ class SyncService:
 
         all_meta = self.db.get_all_event_metadata()
         all_links = self.db.list_links()
+        returned_uids = {ev["uid"] for ev in events}
+        need_tasks = should_prune or any(
+            lk["radicale_event_uid"] in returned_uids for lk in all_links
+        )
         tasks_by_id: dict[int, dict[str, Any]] = {}
         tasks_loaded = False
-        if all_links or should_prune:
+        if need_tasks:
             try:
                 all_tasks = await self.vikunja.list_tasks(include_done=True)
                 tasks_by_id = {t["id"]: t for t in all_tasks}
@@ -376,22 +382,25 @@ class SyncService:
         target_uid = res["uid"]
         if target_calendar_id and res.get("calendar_id") == target_calendar_id:
             self.db.update_links_calendar(target_uid, target_calendar_id)
-        if any(x is not None for x in (color_hex, icon, notes_md)):
+        if target_uid != uid:
+            prev_meta = self.db.get_event_metadata(uid) or {}
+            self.db.upsert_event_metadata(
+                target_uid,
+                color_hex=(
+                    color_hex.upper()
+                    if color_hex is not None
+                    else prev_meta.get("color_hex")
+                ),
+                icon=icon if icon is not None else prev_meta.get("icon"),
+                notes_md=notes_md if notes_md is not None else prev_meta.get("notes_md"),
+            )
+        elif any(x is not None for x in (color_hex, icon, notes_md)):
             self.db.upsert_event_metadata(
                 target_uid,
                 color_hex=color_hex.upper() if color_hex else None,
                 icon=icon,
                 notes_md=notes_md,
             )
-        elif target_uid != uid:
-            prev_meta = self.db.get_event_metadata(uid)
-            if prev_meta:
-                self.db.upsert_event_metadata(
-                    target_uid,
-                    color_hex=prev_meta.get("color_hex"),
-                    icon=prev_meta.get("icon"),
-                    notes_md=prev_meta.get("notes_md"),
-                )
         return res
 
     async def delete_event_with_links(
@@ -403,20 +412,25 @@ class SyncService:
         occurrence_start: str | None = None,
         delete_linked_tasks: bool = False,
     ) -> dict[str, Any]:
-        linked_tasks_deleted = 0
-        if delete_linked_tasks and scope == "all":
-            links = self.db.list_links(event_uid=uid)
-            for link in links:
-                if await self.vikunja.delete_task(link["vikunja_task_id"]):
-                    linked_tasks_deleted += 1
+        tz_name = await self.get_effective_timezone()
+        links_snapshot = (
+            self.db.list_links(event_uid=uid) if (delete_linked_tasks and scope == "all") else []
+        )
 
+        # Delete the CalDAV event FIRST so a CalDAV failure never silently destroys linked tasks
         res = await self.caldav.delete_event(
             uid=uid,
             calendar_id=calendar_id,
             scope=scope,
             occurrence_start=occurrence_start,
+            timezone=tz_name,
         )
+        linked_tasks_deleted = 0
         if res.get("deleted_resource"):
+            if delete_linked_tasks and scope == "all":
+                for link in links_snapshot:
+                    if await self.vikunja.delete_task(link["vikunja_task_id"]):
+                        linked_tasks_deleted += 1
             self.db.delete_links_for_event(uid)
             self.db.delete_event_metadata(uid)
         return {**res, "linked_tasks_deleted": linked_tasks_deleted}
@@ -428,8 +442,10 @@ class SyncService:
         delete_linked_events: bool = False,
     ) -> dict[str, Any]:
         links = self.db.list_links(task_id=task_id)
+        # Delete the Vikunja task FIRST so a Vikunja failure never silently destroys linked events
+        deleted = await self.vikunja.delete_task(task_id)
         events_deleted = 0
-        if delete_linked_events:
+        if deleted and delete_linked_events:
             for link in links:
                 try:
                     await self.caldav.delete_event(
@@ -442,8 +458,8 @@ class SyncService:
                     events_deleted += 1
                 except FileNotFoundError:
                     pass
-        deleted = await self.vikunja.delete_task(task_id)
-        self.db.delete_links_for_task(task_id)
+        if deleted:
+            self.db.delete_links_for_task(task_id)
         return {"task_id": task_id, "deleted": deleted, "linked_events_deleted": events_deleted}
 
     async def toggle_event_completion(self, uid: str, done: bool) -> dict[str, Any]:
@@ -451,8 +467,14 @@ class SyncService:
         links = self.db.list_links(event_uid=uid)
         updated_tasks = []
         for link in links:
-            task = await self.vikunja.update_task(link["vikunja_task_id"], done=done)
-            updated_tasks.append(task)
+            try:
+                task = await self.vikunja.update_task(link["vikunja_task_id"], done=done)
+                updated_tasks.append(task)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    self.db.delete_link(link["id"])
+                    continue
+                raise
         return {
             "event_uid": uid,
             "done": done,

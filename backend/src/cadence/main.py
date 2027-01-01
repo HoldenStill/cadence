@@ -102,7 +102,13 @@ def create_app() -> FastAPI:
     app.state.sync = sync_service
     app.state.external_calendars = external_cal_service
 
-    # Security headers middleware
+    # Compress API JSON and text assets (~70% smaller mobile payloads)
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
+    # Always enforce Bearer token on /mcp (ignores CADENCE_AUTH_BYPASS)
+    app.add_middleware(MCPBearerAuthMiddleware, expected_token=cfg.cadence_mcp_token)
+
+    # Security headers added LAST so LIFO runs them outermost (including /mcp 401 responses)
     @app.middleware("http")
     async def add_security_headers(request, call_next):
         response = await call_next(request)
@@ -111,16 +117,9 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
 
-    # Compress API JSON and text assets (~70% smaller mobile payloads)
-    app.add_middleware(GZipMiddleware, minimum_size=500)
-
-    # Always enforce Bearer token on /mcp (ignores CADENCE_AUTH_BYPASS)
-    app.add_middleware(MCPBearerAuthMiddleware, expected_token=cfg.cadence_mcp_token)
-
     @app.get("/api/health", tags=["health"])
     async def health():
-        radicale_ok = await caldav.ping()
-        vikunja_ok = await vikunja.ping()
+        radicale_ok, vikunja_ok = await asyncio.gather(caldav.ping(), vikunja.ping())
         sqlite_ok = False
         try:
             with db.connection() as conn:
