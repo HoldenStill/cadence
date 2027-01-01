@@ -1,6 +1,6 @@
 [package]
 name = "cadence-ios"
-version = "0.1.1"
+version = "0.1.2"
 description = "Isolated iOS client for Cadence (sideloadable unsigned .ipa with native UIKit tab bar, edge-to-edge WKWebView, haptics, and offline SQLite cache)"
 authors = ["Cadence"]
 edition = "2021"
