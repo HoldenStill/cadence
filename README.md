@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/HoldenStill/cadence/main/scripts/in
 ```
 
 - On a fresh Artix/Arch machine, install runtime libraries once if needed: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator libsecret`
-- Prefer inspecting first? Download `scripts/install.sh`, review it, then run `sh install.sh` (pin a version with `CADENCE_VERSION=v0.1.6`).
+- Prefer inspecting first? Download `scripts/install.sh`, review it, then run `sh install.sh` (pin a version with `CADENCE_VERSION=v0.1.8`).
 - An AUR `PKGBUILD` template is also included at [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD).
 
 ---
@@ -35,12 +35,14 @@ curl -fsSL https://raw.githubusercontent.com/HoldenStill/cadence/main/scripts/in
 ## Features
 
 ### Unified Calendar & Full Tasks Suite
-- **Two-mode workspace with instant switching:** Switch instantaneously between **Calendar** (**Day / Week / Month** in the desktop top bar, plus **3-Day** and **Agenda** via shortcuts or Command Palette) and the full **Tasks** suite (Smart Lists, Projects, Labels, List & Kanban board views) with preserved scroll and date state.
+- **Two-mode workspace with instant switching:** Switch instantaneously between **Calendar** (**Day / 3-Day / Week / Month / Agenda** in the desktop top bar, collapsing `3-Day` and `Agenda` into a compact `More` menu below `1200px`) and the full **Tasks** suite (Smart Lists, Projects, Labels, List & Kanban board views with Manual ordering and column rename/delete) with preserved scroll and date state.
 - **Native-feeling mobile & iOS PWA:** Installable web app manifest, full-bleed PNG icons, dynamic status-bar `theme-color` syncing, and lightweight app-shell service worker. Features a 4-tab bottom bar (*Calendar · Tasks · Search · Settings*) where **Search** and **Settings** open as full-height workspace views, contextual floating **`+`** Quick Add bottom sheet, **Day / 3-Day / Month (with selected-day preview) / Agenda** views with finger-following swipe transitions, compact flat hairline-divided task rows with trailing subtask chevrons and collapsible controls, CSS Scroll Snap swipe-to-reveal **Schedule** / **Delete** actions, and a vertical collapsible **Kanban** board with touch drag handles, edge auto-scroll, and one-tap column move.
-- **Signature time-blocking workflow:** Drag any task from the sidebar straight onto a calendar time slot to create a linked CalDAV event with symmetric completion badges and quick unlink/delete controls.
-- **Deeper task management:** Nested hierarchical subtasks (**Tree** or **Flat** view with parent inheritance & parent pill in the inspector), native per-task colors, priorities, favorites, time estimates, recurring tasks, drag-to-project, and persistent Vikunja Kanban bucket ordering.
-- **Recurrence & metadata:** Full `RFC 5545` `RRULE` builder with human-readable previews, `all` / `single` / `following` edit & delete scopes, per-event colors (mirrored to `.ics` `COLOR`), private overlay notes, and calendar create/edit/delete management.
-- **Right-click context menus:** Quick edit, duplicate, complete, star, schedule, recolor, move to calendar/project, and delete actions for both events and tasks.
+- **Signature time-blocking workflow:** Drag any task from the sidebar straight onto a calendar time slot — or click **Schedule** to open a smart free-slot popover that detects existing blocks — to create a linked CalDAV event with symmetric completion badges and quick unlink/delete controls.
+- **Deeper task management:** Drag-to-make-subtask nesting (with **Tree** or **Flat** view, pending-project inheritance, and parent pill in the inspector), native per-task colors, priorities, favorites, time estimates, recurring tasks, drag-to-project, unified natural-language quick-add (`tomorrow`, `fri`, `2pm-3pm`, `~45m`, `!high`, `#Project`, `@Label`, `*`) across desktop & mobile, and persistent Vikunja Kanban bucket ordering.
+- **External calendars, subscriptions & reminders:** Subscribe to read-only external `.ics`/`webcal://` feeds mirrored into Radicale (`ext-*`), run one-time `.ics` imports into writable calendars, configure multiple per-item reminders (RFC 5545 `VALARM` on events, native Vikunja reminders on tasks, optional open-tab Web Notifications on web, and native background alerts on Desktop/iOS), and export full `.zip` backups (`tasks`, `settings`, `links`, `shares`, `.ics`).
+  - *Note:* Private/LAN/Tailscale `.ics` subscription URLs are blocked by default for SSRF protection; set `CADENCE_ALLOW_PRIVATE_ICS_URLS=true` only if you intentionally subscribe to internal feeds.
+- **Recurrence & metadata:** Full `RFC 5545` `RRULE` builder with human-readable previews, `all` / `single` / `following` edit & delete scopes, per-event colors (mirrored to `.ics` `COLOR`), inclusive all-day editing with multi-day Agenda spanning, private overlay notes, and calendar create/edit/delete management.
+- **Right-click context menus & discoverability:** Quick edit, duplicate, complete, star, schedule, recolor (8 swatches + Clear), move to calendar/project, and delete actions via right-click or row `⋮` buttons, plus a `?` shortcuts & gestures guide.
 
 ### Dynamic Read-Only Share Feeds
 - Generate consolidated, token-protected read-only `.ics` subscription feeds (`/share/<token>.ics`) directly from the UI.
@@ -51,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/HoldenStill/cadence/main/scripts/in
 - **Docked right-hand inspector pane** on desktop (no dimming backdrop—click directly between tasks and events) and slide-over sheet on mobile (`<= 768px`).
 - **Tasteful animations** powered by `motion` with a dedicated **Motion** toggle (`System` / `Full` / `Reduced`), **URL hash + `localStorage` view persistence**, and `Cmd/Ctrl + K` command palette.
 - **Fast, responsive BFF:** Persistent HTTP/CalDAV connection pooling, single `PROPFIND Depth: 1` calendar discovery, `CTag`-aware caching, throttled orphan cleanup, instant optimistic UI updates with rollback, and a local snapshot cache to eliminate blank flashes on reload.
-- **In-workspace Settings:** *Appearance · Calendar · Tasks · Data & Sync · Shortcuts* (plus *Desktop & Server* in the desktop app) renders as a full-height workspace view on both desktop and mobile (no floating dialog jump). Includes **Force Cadence timezone**, working hours highlight, default event duration/calendar/project, **Sync now & prune orphans**, and **Clear local cache**.
+- **In-workspace Settings:** *Appearance · Calendar · Tasks · Data & Sync · Shortcuts* (plus *Desktop & Server* in the desktop app) renders as a full-height workspace view on both desktop and mobile (routed at `#settings/<tab>`). Includes full IANA timezone picker, **Force Cadence timezone**, grid start hour, UI density (*Comfortable* / *Compact*), working hours highlight, default event duration/calendar/project, open-tab browser notifications, in-app password change (salted `scrypt` override with env reset), **Export backup (.zip)**, **Sync now**, and **Clear local cache**.
 
 ---
 
@@ -144,16 +146,18 @@ Point your CalDAV tasks client at `https://tasks.example.com/dav/` with your Vik
 
 ## Hermes Agent MCP Server (`/mcp`)
 
-Cadence exposes a **stateless Streamable HTTP MCP server** at `/mcp` with **22 typed tools**. `/mcp` **always** enforces constant-time `Authorization: Bearer <CADENCE_MCP_TOKEN>` authentication, even when `CADENCE_AUTH_BYPASS=true` is enabled for reverse-proxy SSO.
+Cadence exposes a **stateless Streamable HTTP MCP server** at `/mcp` with **42 typed tools**. `/mcp` **always** enforces constant-time `Authorization: Bearer <CADENCE_MCP_TOKEN>` authentication, even when `CADENCE_AUTH_BYPASS=true` is enabled for reverse-proxy SSO.
 
 | Category | Tools |
 | :--- | :--- |
-| **Schedule & Availability** | `get_schedule_overview`, `find_free_slots` |
-| **Calendars** | `list_calendars`, `create_calendar`, `update_calendar`, `delete_calendar` |
-| **Events** | `create_event`, `update_event`, `delete_event` |
-| **Projects & Labels** | `list_projects`, `create_project`, `list_labels`, `manage_task_label` |
-| **Tasks & Subtasks** | `list_tasks`, `create_task`, `update_task`, `create_subtask`, `complete_task`, `delete_task` |
-| **Task ↔ Event Linking** | `schedule_task`, `link_task_to_event`, `unlink_task_from_event` |
+| **Schedule & Briefing** | `get_schedule_overview`, `daily_briefing`, `search`, `find_free_slots` |
+| **Calendars & Subscriptions** | `list_calendars`, `create_calendar`, `update_calendar`, `delete_calendar`, `list_external_calendars`, `sync_external_calendar` |
+| **Events & Import** | `list_events`, `create_event`, `update_event`, `complete_event`, `delete_event`, `import_ics` |
+| **Projects & Kanban** | `list_projects`, `create_project`, `update_project`, `delete_project`, `list_kanban_buckets`, `create_project_bucket` |
+| **Labels** | `list_labels`, `create_label`, `update_label`, `delete_label`, `manage_task_label` |
+| **Tasks & Subtasks** | `list_tasks`, `get_task`, `create_task`, `update_task`, `create_subtask`, `set_task_parent`, `reschedule_overdue_tasks`, `complete_task`, `delete_task` |
+| **Task ↔ Event Linking** | `list_links`, `schedule_task`, `link_task_to_event`, `unlink_task_from_event` |
+| **Settings & Sync** | `get_settings`, `force_sync` |
 
 Example MCP client snippet for Hermes Agent:
 
@@ -182,7 +186,9 @@ Example MCP client snippet for Hermes Agent:
 | `T` | Jump to Today |
 | `[` / `]` | Previous / Next period |
 | `N` | New event |
-| `Cmd / Ctrl + K` | Command palette (search events, tasks, quick actions) |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo (also `Cmd + Shift + Z`) |
+| `?` | Open keyboard shortcuts & gestures guide |
+| `Cmd / Ctrl + K` | Command palette (fuzzy search events, tasks, quick actions) |
 | `Esc` | Close inspector, context menu, or modal |
 
 ---

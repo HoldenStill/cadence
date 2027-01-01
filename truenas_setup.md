@@ -11,16 +11,17 @@ Includes instructions for **both**:
 
 ---
 
-## Step 0 — Push to GitHub to Publish the GHCR Image
+## Step 0 — Publishing the GHCR Image (Release-Only CI)
 
-Once pushed to `https://github.com/HoldenStill/cadence`, the workflow at `.github/workflows/docker-publish.yml` automatically builds `backend/Dockerfile` (`linux/amd64`) and pushes:
+Docker builds on GitHub Actions (`.github/workflows/docker-publish.yml`) are **release-only** — routine pushes to `main` are skipped. The public image is already published at:
 
 ```text
 ghcr.io/holdenstill/cadence:latest
 ```
 
-- Check the **Actions** tab on GitHub to confirm the first build succeeded.
-- **If the repo/package is private:** Either change the package visibility to Public (GitHub → Packages → `cadence` → Package settings → Change visibility) **or** run `docker login ghcr.io` on TrueNAS with a GitHub PAT (`read:packages` scope).
+To build and publish a new release image yourself, tag a release with `python scripts/release.py X.Y.Z --only docker` (or trigger **Actions → Publish Cadence Docker Image → Run workflow** manually).
+
+- **If using a private fork/package:** Either change the package visibility to Public (GitHub → Packages → `cadence` → Package settings → Change visibility) **or** run `docker login ghcr.io` on TrueNAS with a GitHub PAT (`read:packages` scope).
 
 ---
 
@@ -125,7 +126,7 @@ docker run --rm tomsquest/docker-radicale:3.9.3.1 \
 
 ### Generate your Cadence secrets (save these somewhere safe)
 ```bash
-python3 -c "import secrets; [print(f'{k}={secrets.token_urlsafe(24)}') for k in ['CADENCE_UI_PASSWORD','CADENCE_SESSION_SECRET','CADENCE_MCP_TOKEN','VIKUNJA_SERVICE_SECRET']]"
+python3 -c "import secrets; [print(f'{k}={secrets.token_urlsafe(24)}') for k in ['CADENCE_UI_PASSWORD','CADENCE_SESSION_SECRET','CADENCE_MCP_TOKEN','VIKUNJA_SERVICE_JWTSECRET']]"
 ```
 
 ---
@@ -133,9 +134,8 @@ python3 -c "import secrets; [print(f'{k}={secrets.token_urlsafe(24)}') for k in 
 ## Step 2A — Option A: Docker Compose Custom App (*Install via YAML* / Dockge)
 
 1. In TrueNAS Web UI go to **Apps → Discover Apps → ⋮ → Install via YAML** (or create a stack in **Dockge**).
-2. Paste the contents of [`docker-compose.truenas.yml`](file:///c:/Users/Holden/source/repos/cadence/docker-compose.truenas.yml).
-3. Replace `<GITHUB_OWNER>/<REPO>` with your lowercase GitHub repo path.
-4. Set your environment values (either by replacing `${...}` inline or adding a `.env` file in Dockge):
+2. Paste the contents of [`docker-compose.truenas.yml`](file:///c:/Users/Holden/source/repos/cadence/docker-compose.truenas.yml) (it already points to `ghcr.io/holdenstill/cadence:latest`).
+3. Set your environment values (either by replacing `${...}` inline or adding a `.env` file in Dockge):
    - `BIND_ADDR`: your TrueNAS LAN IP or Tailscale IP (do **not** use `0.0.0.0`)
    - `CADENCE_BASE_DIR`: `/mnt/tank/apps/cadence`
    - `CADENCE_TIMEZONE`: `America/Chicago`
@@ -248,4 +248,4 @@ Note: `/mcp/` **always** enforces `CADENCE_MCP_TOKEN` even if `CADENCE_AUTH_BYPA
 
 - **Health check:** `curl -sf http://<BIND_ADDR>:8000/api/health` → `{"status":"ok","radicale":true,"vikunja":true,"sqlite":true}`
 - **ZFS Snapshots:** Enable a **Periodic Snapshot Task** on `tank/apps/cadence/data` (hourly/daily).
-- **Updating `cadence-app`:** Push to `main` → wait for GitHub Actions to finish → click **Update / Pull Image** on `cadence-app` in TrueNAS or Dockge.
+- **Updating `cadence-app`:** After publishing a new Docker release tag (`docker-vX.Y.Z` or `vX.Y.Z`, or running **Actions → Publish Cadence Docker Image** manually) and waiting for the workflow to finish, click **Update / Pull Image** on `cadence-app` in TrueNAS or Dockge. (Pushes to `main` alone do not rebuild the image.)
