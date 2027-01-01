@@ -114,7 +114,10 @@ async def create_event(
 ):
     if caldav.is_subscription_calendar(payload.calendar_id):
         raise HTTPException(status_code=403, detail="Subscribed calendars are read-only")
-    return await sync.create_event_with_metadata(**payload.model_dump())
+    try:
+        return await sync.create_event_with_metadata(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/{event_uid}")

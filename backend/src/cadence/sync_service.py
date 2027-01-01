@@ -201,6 +201,7 @@ class SyncService:
                     "color_hex": color_hex,
                     "icon": meta.get("icon"),
                     "notes_md": meta.get("notes_md"),
+                    "reminder_minutes": ev.get("reminder_minutes", []),
                     "linked_tasks": linked,
                     "completion_state": comp_state,
                     "linked_done_count": done_count,
@@ -279,6 +280,7 @@ class SyncService:
         location: str | None = None,
         icon: str | None = None,
         notes_md: str | None = None,
+        reminder_minutes: list[int] | None = None,
     ) -> dict[str, Any]:
         tz = timezone or await self.get_effective_timezone()
         created = await self.caldav.create_event(
@@ -292,6 +294,7 @@ class SyncService:
             color_hex=color_hex,
             description=description,
             location=location,
+            reminder_minutes=reminder_minutes,
         )
         if color_hex or icon or notes_md:
             self.db.upsert_event_metadata(
@@ -351,6 +354,7 @@ class SyncService:
         location: str | None = None,
         icon: str | None = None,
         notes_md: str | None = None,
+        reminder_minutes: list[int] | None = None,
     ) -> dict[str, Any]:
         res = await self.caldav.update_event(
             uid=uid,
@@ -367,6 +371,7 @@ class SyncService:
             color_hex=color_hex,
             description=description,
             location=location,
+            reminder_minutes=reminder_minutes,
         )
         target_uid = res["uid"]
         if target_calendar_id and res.get("calendar_id") == target_calendar_id:

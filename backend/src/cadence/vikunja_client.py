@@ -45,6 +45,46 @@ def _map_label(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _map_reminders(raw_list: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_list, list):
+        return []
+    mapped: list[dict[str, Any]] = []
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        rem_iso = _normalize_due_date(item.get("reminder"))
+        rel_to = item.get("relative_to") or None
+        rel_period = int(item.get("relative_period") or 0)
+        if not rem_iso and not rel_to:
+            continue
+        mapped.append(
+            {
+                "reminder": rem_iso,
+                "relative_period": rel_period,
+                "relative_to": rel_to,
+            }
+        )
+    return mapped
+
+
+def _format_reminders_for_vikunja(reminders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    payload: list[dict[str, Any]] = []
+    for item in reminders:
+        rel_to = item.get("relative_to")
+        if rel_to:
+            payload.append(
+                {
+                    "relative_period": int(item.get("relative_period") or 0),
+                    "relative_to": rel_to,
+                }
+            )
+        elif item.get("reminder"):
+            formatted = _format_due_for_vikunja(str(item["reminder"]))
+            if formatted:
+                payload.append({"reminder": formatted, "relative_period": 0})
+    return payload
+
+
 def _map_task(raw: dict[str, Any]) -> dict[str, Any]:
     raw_labels = raw.get("labels") or []
     label_items = [_map_label(lbl) for lbl in raw_labels if isinstance(lbl, dict) and lbl.get("id")]
@@ -80,6 +120,7 @@ def _map_task(raw: dict[str, Any]) -> dict[str, Any]:
         "labels": labels,
         "label_items": label_items,
         "subtasks": subtasks,
+        "reminders": _map_reminders(raw.get("reminders")),
     }
 
 
@@ -400,6 +441,7 @@ class VikunjaClient:
         repeat_mode: int | None = None,
         labels: list[str] | None = None,
         label_ids: list[int] | None = None,
+        reminders: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         pid = project_id if project_id is not None else await self.get_default_project_id()
         payload: dict[str, Any] = {"title": title}
@@ -417,6 +459,8 @@ class VikunjaClient:
             payload["repeat_after"] = repeat_after
         if repeat_mode is not None:
             payload["repeat_mode"] = repeat_mode
+        if reminders is not None:
+            payload["reminders"] = _format_reminders_for_vikunja(reminders)
 
         # Vikunja v1 API uses PUT to CREATE
         resp = await self._get_client().put(f"{self.base_url}/projects/{pid}/tasks", json=payload)
@@ -458,6 +502,22 @@ class VikunjaClient:
             "project_id": child["project_id"],
         }
 
+    async def attach_subtask(self, parent_task_id: int, child_task_id: int) -> None:
+        resp = await self._get_client().put(
+            f"{self.base_url}/tasks/{parent_task_id}/relations",
+            json={"other_task_id": child_task_id, "relation_kind": "subtask"},
+        )
+        resp.raise_for_status()
+
+    async def detach_subtask(self, parent_task_id: int, child_task_id: int) -> bool:
+        resp = await self._get_client().delete(
+            f"{self.base_url}/tasks/{parent_task_id}/relations/subtask/{child_task_id}"
+        )
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True
+
     async def _attach_label_by_name(self, task_id: int, label_name: str) -> None:
         name = label_name.strip()
         if not name:
@@ -488,6 +548,7 @@ class VikunjaClient:
         repeat_after: int | None = None,
         repeat_mode: int | None = None,
         bucket_id: int | None = None,
+        reminders: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {}
         if title is not None:
@@ -512,8 +573,12 @@ class VikunjaClient:
             payload["repeat_after"] = repeat_after
         if repeat_mode is not None:
             payload["repeat_mode"] = repeat_mode
+        if reminders is not None:
+            payload["reminders"] = _format_reminders_for_vikunja(reminders)
         if bucket_id is not None:
             payload["bucket_id"] = bucket_id
+        if reminders is not None:
+            payload["reminders"] = _format_reminders_for_vikunja(reminders)
 
         # Vikunja v1 API uses POST to UPDATE
         resp = await self._get_client().post(f"{self.base_url}/tasks/{task_id}", json=payload)

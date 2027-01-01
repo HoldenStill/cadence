@@ -20,6 +20,7 @@ from cadence.models import (
     SubtaskOut,
     TaskCreate,
     TaskOut,
+    TaskParentUpdate,
     TaskUpdate,
 )
 from cadence.sync_service import SyncService
@@ -229,6 +230,70 @@ async def detach_task_label(
 ):
     await vikunja.detach_label(task_id, label_id)
     return {"detached": True, "task_id": task_id, "label_id": label_id}
+
+
+def validate_reparent(
+    tasks_by_id: dict[int, dict],
+    task_id: int,
+    new_parent_id: int | None,
+) -> None:
+    """Validate that nesting task_id under new_parent_id does not fail or create a cycle."""
+    if task_id not in tasks_by_id:
+        raise LookupError(f"Task {task_id} not found")
+    if new_parent_id is None:
+        return
+    if new_parent_id == task_id:
+        raise ValueError("A task cannot be a subtask of itself")
+    if new_parent_id not in tasks_by_id:
+        raise LookupError(f"Parent task {new_parent_id} not found")
+
+    cursor: int | None = new_parent_id
+    visited: set[int] = set()
+    while cursor is not None and cursor not in visited:
+        visited.add(cursor)
+        parent = tasks_by_id.get(cursor)
+        if not parent:
+            break
+        next_parent = parent.get("parent_task_id")
+        if next_parent is None:
+            break
+        next_id = int(next_parent)
+        if next_id == task_id:
+            raise ValueError("Cannot nest a task under one of its own subtasks")
+        cursor = next_id
+
+
+@router.put("/tasks/{task_id}/parent", response_model=TaskOut)
+async def set_task_parent(
+    task_id: int,
+    payload: TaskParentUpdate,
+    sync: SyncService = Depends(get_sync),
+    vikunja: VikunjaClient = Depends(get_vikunja),
+):
+    tasks = await sync.list_enriched_tasks(include_done=True)
+    by_id = {int(t["id"]): t for t in tasks}
+    new_parent_id = payload.parent_task_id
+    try:
+        validate_reparent(by_id, task_id, new_parent_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    old_parent_raw = by_id[task_id].get("parent_task_id")
+    old_parent_id = int(old_parent_raw) if old_parent_raw is not None else None
+
+    if old_parent_id != new_parent_id:
+        if old_parent_id is not None:
+            await vikunja.detach_subtask(old_parent_id, task_id)
+        if new_parent_id is not None:
+            await vikunja.attach_subtask(new_parent_id, task_id)
+
+    enriched = await sync.list_enriched_tasks(include_done=True)
+    for t in enriched:
+        if int(t["id"]) == task_id:
+            return t
+    raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
 
 @router.post(

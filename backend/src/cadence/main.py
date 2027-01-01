@@ -58,7 +58,13 @@ def create_app() -> FastAPI:
     try:
         from cadence.mcp_server import build_mcp_server
 
-        mcp_instance = build_mcp_server(sync_service, caldav, vikunja, db)
+        mcp_instance = build_mcp_server(
+            sync_service,
+            caldav,
+            vikunja,
+            db,
+            external_calendars=external_cal_service,
+        )
         if hasattr(mcp_instance, "http_app"):
             mcp_app = mcp_instance.http_app(path="/", stateless_http=True, json_response=True)
         else:

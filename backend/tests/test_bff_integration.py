@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 
@@ -198,6 +199,9 @@ async def test_ctag_cache_hit_and_out_of_band_invalidation(authed_client):
             )
             assert put.status_code in (200, 201, 204)
 
+        # Wait past the 1.5s calendar-list micro-TTL so the next read fetches the live CTag
+        await asyncio.sleep(1.6)
+
         # Third read -> MUST invalidate cache and return updated summary
         ev_list = (
             await authed_client.get(
@@ -267,11 +271,9 @@ async def test_task_crud_atomic_link_symmetric_completion_and_orphan_cleanup(
             r_del = await raw_client.delete(f"{radicale_url}/{rad_user}/{cal_id}/{uid}.ics")
             assert r_del.status_code in (200, 204)
 
-        # Trigger lazy orphan cleanup via GET /api/events
-        await authed_client.get(
-            "/api/events",
-            params={"start": "2026-12-24T00:00:00-06:00", "end": "2026-12-24T23:59:59-06:00"},
-        )
+        # Trigger orphan cleanup explicitly (GET /api/events throttles cleanup to 300s)
+        cleanup_resp = await authed_client.post("/api/sync/cleanup")
+        assert cleanup_resp.status_code == 200
         # Assert SQLite link and event_metadata rows were pruned!
         db = live_app.state.db
         assert db.list_links(event_uid=uid) == []

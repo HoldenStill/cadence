@@ -72,7 +72,8 @@ class CalDAVClient:
         self._lock = threading.Lock()
         self._http_client: httpx.Client | None = None
         self._async_client: httpx.AsyncClient | None = None
-        self._dav_client_cached: caldav.DAVClient | None = None
+        self._dav_local = threading.local()
+        self._dav_clients: list[caldav.DAVClient] = []
         self._calendars_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._events_mem_cache: dict[str, tuple[str, dict[str, str]]] = {}
         self._summaries_mem_cache: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {}
@@ -103,12 +104,14 @@ class CalDAVClient:
             if self._http_client is not None and not self._http_client.is_closed:
                 self._http_client.close()
                 self._http_client = None
-            if self._dav_client_cached is not None:
-                try:
-                    self._dav_client_cached.close()
-                except Exception:
-                    pass
-                self._dav_client_cached = None
+            if self._dav_clients:
+                for dav in self._dav_clients:
+                    try:
+                        dav.close()
+                    except Exception:
+                        pass
+                self._dav_clients.clear()
+                self._dav_local = threading.local()
 
     def _invalidate_calendars_cache(self, cal_url: str | None = None) -> None:
         with self._lock:
@@ -121,15 +124,22 @@ class CalDAVClient:
                 self._summaries_mem_cache.clear()
 
     def _dav_client(self) -> caldav.DAVClient:
-        with self._lock:
-            if self._dav_client_cached is None:
-                self._dav_client_cached = caldav.DAVClient(
-                    url=self.base_url,
-                    username=self.username,
-                    password=self.password,
-                    timeout=15,
-                )
-            return self._dav_client_cached
+        # caldav.DAVClient / niquests.Session is not thread-safe, so keep one per thread
+        # and enable eager Basic auth (avoids anonymous 401 round-trip races on Radicale).
+        client = getattr(self._dav_local, "client", None)
+        if client is None:
+            client = caldav.DAVClient(
+                url=self.base_url,
+                username=self.username,
+                password=self.password,
+                auth_type="basic",
+                require_tls=False,
+                timeout=15,
+            )
+            self._dav_local.client = client
+            with self._lock:
+                self._dav_clients.append(client)
+        return client
 
     def _calendar_id_from_url(self, url: str) -> str:
         path = urlparse(url).path.strip("/")
@@ -567,6 +577,7 @@ class CalDAVClient:
         description: str | None = None,
         location: str | None = None,
         uid: str | None = None,
+        reminder_minutes: list[int] | None = None,
     ) -> dict[str, Any]:
         tz = timezone or self.default_tz
         if not calendar_id:
@@ -584,6 +595,7 @@ class CalDAVClient:
             location=location,
             rrule=rrule,
             color_hex=color_hex,
+            reminder_minutes=reminder_minutes,
         )
         await asyncio.to_thread(self._put_ics_sync, calendar_id, event_uid, ics_text)
         return {
@@ -599,6 +611,7 @@ class CalDAVClient:
             "rrule": rrule,
             "is_recurring": bool(rrule),
             "color_hex": color_hex.upper() if color_hex else None,
+            "reminder_minutes": sorted(set(reminder_minutes or [])),
         }
 
     async def update_event(
@@ -618,6 +631,7 @@ class CalDAVClient:
         color_hex: str | None = None,
         description: str | None = None,
         location: str | None = None,
+        reminder_minutes: list[int] | None = None,
     ) -> dict[str, Any]:
         found_cal_id, raw_ics = await self.find_event_raw(uid, calendar_id)
         tz = timezone or self.default_tz
@@ -637,6 +651,7 @@ class CalDAVClient:
             location=location,
             rrule=rrule,
             color_hex=color_hex,
+            reminder_minutes=reminder_minutes,
         )
 
         dest_cal_id = target_calendar_id or found_cal_id

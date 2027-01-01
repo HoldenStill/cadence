@@ -138,10 +138,10 @@ async def _run_e2e_agent_sequence(client: AsyncClient, token: str) -> None:
         )
         assert "serverInfo" in init_res
 
-        # 2. tools/list returns 22 tools with valid JSON schemas
+        # 2. tools/list returns 42 tools with valid JSON schemas
         list_res = await _mcp_call(client, token, "tools/list", req_id=2)
         tools = list_res["tools"]
-        assert len(tools) == 22, f"Expected 22 tools, got {len(tools)}"
+        assert len(tools) == 42, f"Expected 42 tools, got {len(tools)}"
         for t in tools:
             assert t.get("name")
             assert t.get("description")

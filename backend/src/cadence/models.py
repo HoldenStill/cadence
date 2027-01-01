@@ -72,6 +72,7 @@ class EventOut(BaseModel):
     color_hex: str | None = None
     icon: str | None = None
     notes_md: str | None = None
+    reminder_minutes: list[int] = Field(default_factory=list)
     linked_tasks: list[LinkedTaskSummary] = Field(default_factory=list)
     completion_state: CompletionState = "none"
     linked_done_count: int = 0
@@ -91,6 +92,7 @@ class EventCreate(BaseModel):
     location: str | None = None
     icon: str | None = None
     notes_md: str | None = None
+    reminder_minutes: list[int] | None = None
 
 
 class EventUpdate(BaseModel):
@@ -109,6 +111,7 @@ class EventUpdate(BaseModel):
     location: str | None = None
     icon: str | None = None
     notes_md: str | None = None
+    reminder_minutes: list[int] | None = None
 
 
 class ProjectOut(BaseModel):
@@ -162,6 +165,10 @@ class SubtaskCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
 
 
+class TaskParentUpdate(BaseModel):
+    parent_task_id: int | None = None
+
+
 class BucketOut(BaseModel):
     id: int
     title: str
@@ -172,6 +179,12 @@ class BucketOut(BaseModel):
 
 class BucketCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=80)
+
+
+class TaskReminder(BaseModel):
+    reminder: str | None = None
+    relative_period: int = 0
+    relative_to: Literal["due_date", "start_date", "end_date"] | None = None
 
 
 class TaskOut(BaseModel):
@@ -194,6 +207,7 @@ class TaskOut(BaseModel):
     labels: list[str] = Field(default_factory=list)
     label_items: list[LabelOut] = Field(default_factory=list)
     subtasks: list[SubtaskOut] = Field(default_factory=list)
+    reminders: list[TaskReminder] = Field(default_factory=list)
     linked_events: list[LinkedEventSummary] = Field(default_factory=list)
 
 
@@ -210,6 +224,7 @@ class TaskCreate(BaseModel):
     estimate_minutes: int | None = Field(default=None, ge=5, le=1440)
     labels: list[str] | None = None
     label_ids: list[int] | None = None
+    reminders: list[TaskReminder] | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -225,6 +240,7 @@ class TaskUpdate(BaseModel):
     repeat_mode: int | None = Field(default=None, ge=0, le=2)
     bucket_id: int | None = None
     estimate_minutes: int | None = Field(default=None, ge=0, le=1440)
+    reminders: list[TaskReminder] | None = None
 
 
 class LinkCreate(BaseModel):

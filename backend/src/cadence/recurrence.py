@@ -11,7 +11,59 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import recurring_ical_events
-from icalendar import Calendar, Event, vRecur
+from icalendar import Alarm, Calendar, Event, vRecur
+
+
+def normalize_reminder_minutes(values: list[int] | None) -> list[int]:
+    """Deduplicate, validate, and sort non-negative reminder offsets (minutes before start)."""
+    if not values:
+        return []
+    out: set[int] = set()
+    for v in values:
+        m = int(v)
+        if m < 0 or m > 40320:
+            raise ValueError("Reminder minutes must be between 0 and 40320 (4 weeks)")
+        out.add(m)
+    return sorted(out)
+
+
+def _extract_valarm_minutes(comp: Event, fallback: Event | None = None) -> list[int]:
+    """Extract relative-before-start VALARM offsets in whole minutes from a VEVENT."""
+
+    def _from_event(ev: Event) -> list[int]:
+        found: set[int] = set()
+        for sub in ev.subcomponents:
+            if sub.name != "VALARM":
+                continue
+            trig = sub.get("TRIGGER")
+            if trig is None:
+                continue
+            val = getattr(trig, "dt", None)
+            if isinstance(val, timedelta):
+                total_seconds = val.total_seconds()
+                if total_seconds <= 0:
+                    found.add(int(round(abs(total_seconds) / 60)))
+        return sorted(found)
+
+    mins = _from_event(comp)
+    if not mins and fallback is not None and fallback is not comp:
+        mins = _from_event(fallback)
+    return mins
+
+
+def _set_valarms(ev: Event, reminder_minutes: list[int]) -> None:
+    """Replace DISPLAY VALARM subcomponents on a VEVENT with the specified minute offsets."""
+    ev.subcomponents = [
+        sub
+        for sub in ev.subcomponents
+        if not (sub.name == "VALARM" and str(sub.get("ACTION", "DISPLAY")).upper() == "DISPLAY")
+    ]
+    for m in normalize_reminder_minutes(reminder_minutes):
+        alarm = Alarm()
+        alarm.add("action", "DISPLAY")
+        alarm.add("description", "Reminder")
+        alarm.add("trigger", timedelta(minutes=-m))
+        ev.add_component(alarm)
 
 
 def parse_dt(value: str, default_tz: str, all_day: bool = False) -> datetime | date:
@@ -76,6 +128,7 @@ def build_ics_event(
     location: str | None = None,
     rrule: str | None = None,
     color_hex: str | None = None,
+    reminder_minutes: list[int] | None = None,
 ) -> tuple[str, str]:
     """Build a fresh VCALENDAR string with one VEVENT. Returns (uid, ics_text)."""
     event_uid = uid or f"{uuid.uuid4()}@cadence"
@@ -121,6 +174,8 @@ def build_ics_event(
         ev.add("rrule", vRecur.from_ical(normalize_rrule(rrule)))
     if color_hex:
         ev.add("color", color_hex.upper())
+    if reminder_minutes is not None:
+        _set_valarms(ev, reminder_minutes)
 
     cal.add_component(ev)
     return event_uid, cal.to_ical().decode("utf-8")
@@ -231,6 +286,7 @@ def expand_calendar_events(
                     "occurrence_start": occ_start,
                     "is_exception": rec_id_prop is not None,
                     "ics_color": color_hex,
+                    "reminder_minutes": _extract_valarm_minutes(comp, master),
                 }
             )
     results.sort(key=lambda item: item["start"])
@@ -248,6 +304,7 @@ def _apply_updates(
     location: str | None = None,
     rrule: str | None = None,
     color_hex: str | None = None,
+    reminder_minutes: list[int] | None = None,
 ) -> None:
     ev.pop("DTSTAMP", None)
     ev.add("dtstamp", datetime.now(UTC))
@@ -282,6 +339,8 @@ def _apply_updates(
         ev.pop("COLOR", None)
         if color_hex != "":
             ev.add("color", color_hex.upper())
+    if reminder_minutes is not None:
+        _set_valarms(ev, reminder_minutes)
 
 
 def _append_exdate(master: Event, occ_dt: datetime | date) -> None:
@@ -348,6 +407,7 @@ def update_ics_event(
     location: str | None = None,
     rrule: str | None = None,
     color_hex: str | None = None,
+    reminder_minutes: list[int] | None = None,
 ) -> tuple[str, str | None, str | None]:
     """Update a VCALENDAR resource for scope in {'all', 'single', 'following'}.
 
@@ -369,6 +429,7 @@ def update_ics_event(
             location=location,
             rrule=rrule,
             color_hex=color_hex,
+            reminder_minutes=reminder_minutes,
         )
         return cal.to_ical().decode("utf-8"), None, None
 
@@ -419,6 +480,7 @@ def update_ics_event(
             description=description,
             location=location,
             color_hex=color_hex,
+            reminder_minutes=reminder_minutes,
         )
         return cal.to_ical().decode("utf-8"), None, None
 
@@ -452,6 +514,11 @@ def update_ics_event(
             if color_hex is not None
             else (str(master.get("COLOR")) if master.get("COLOR") is not None else None)
         )
+        new_reminders = (
+            reminder_minutes
+            if reminder_minutes is not None
+            else _extract_valarm_minutes(master)
+        )
         new_uid, new_ics = build_ics_event(
             title=new_title,
             start=new_start,
@@ -461,6 +528,7 @@ def update_ics_event(
             location=new_loc,
             rrule=new_rrule,
             color_hex=new_color,
+            reminder_minutes=new_reminders,
         )
 
         # Truncate original master and remove overrides >= occurrence_start
